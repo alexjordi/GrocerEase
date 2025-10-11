@@ -59,12 +59,26 @@ def send_message(chat_id, text, reply_markup=None):
 def reset_inactive_users(states):
     now = datetime.utcnow()
     for chat_id, info in list(states.items()):
+        # Ensure info is a dict
+        if isinstance(info, str):
+            info = {"state": info, "last_time": None}
+
         last_time_str = info.get("last_time")
         if last_time_str:
-            last_time = datetime.fromisoformat(last_time_str)
-            if now - last_time > STATE_TIMEOUT:
-                logger.info(f"Resetting state for user {chat_id} due to inactivity")
+            try:
+                last_time = datetime.fromisoformat(last_time_str)
+                if now - last_time > STATE_TIMEOUT:
+                    logger.info(f"Resetting state for user {chat_id} due to inactivity")
+                    states[chat_id] = {"state": "start", "last_time": None}
+                else:
+                    # Keep the existing info
+                    states[chat_id] = info
+            except Exception as e:
+                logger.warning(f"Failed to parse last_time for user {chat_id}: {e}")
                 states[chat_id] = {"state": "start", "last_time": None}
+        else:
+            states[chat_id] = info
+
 
 
 # --- Webhook endpoint ---
@@ -72,6 +86,7 @@ def reset_inactive_users(states):
 async def telegram_webhook(req: Request):
     try:
         update = await req.json()
+        logger.info(f"Received update: {update}")
     except json.JSONDecodeError:
         logger.error("Invalid JSON received in webhook")
         return {"ok": False, "error": "Invalid JSON"}
