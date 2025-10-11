@@ -2,3 +2,5 @@ requests==2.32.3
 fastapi==0.115.0
 gunicorn==23.0.0
 uvicorn[standard]
+python-dotenv
+spoonacular==3.0

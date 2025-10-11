@@ -2,14 +2,20 @@ from fastapi import FastAPI, Request
 import requests
 import os
 import json
-import dotenv
+from functions.functions import get_recipe, get_ingredients
+
+
+# Only load dotenv locally (not in Render)
+if os.getenv("RENDER") is None:  # Render automatically sets RENDER env var
+    from dotenv import load_dotenv
+    load_dotenv()
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+SPOONACULAR_KEY = os.getenv("SPOONACULAR_KEY")
 API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
 app = FastAPI()
 STATE_FILE = "user_states.json"
-load_dotenv()
 
 
 # --- Helpers ---
@@ -19,6 +25,7 @@ def load_states():
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {}
+
 
 def save_states(states):
     with open(STATE_FILE, "w") as f:
@@ -40,7 +47,7 @@ async def telegram_webhook(req: Request):
     states = load_states()
 
     if "message" in update:
-        chat_id = str(update["message"]["chat"]["id"])  # use str as JSON keys
+        chat_id = str(update["message"]["chat"]["id"])
         text = update["message"].get("text", "")
         state = states.get(chat_id, "start")
 
@@ -66,13 +73,22 @@ async def telegram_webhook(req: Request):
             else:
                 send_message(chat_id, "Please choose one of the options 👆")
 
-        elif state == "waiting_for_meal":
-            meal = text
-            # Mock API call (replace with your real recipe API)
-            shopping_list = ["Tomatoes", "Pasta", "Cheese"]
-            items = "\n".join([f"- {i}" for i in shopping_list])
-            send_message(chat_id, f"Here’s your shopping list for *{meal}* 🛒:\n{items}")
-            states[chat_id] = "start"
+    elif state == "waiting_for_meal":
+        meal = text
+
+        # Call Spoonacular APIs
+        recipe_id = get_recipe(meal, SPOONACULAR_KEY)
+        ingredients = get_ingredients(recipe_id, SPOONACULAR_KEY)
+
+        # Optional: sort alphabetically for readability
+        ingredients.sort()
+        formatted_items = "\n".join([f"• {item}" for item in ingredients])
+
+        send_message(chat_id,f"Here’s your shopping list for *{meal}* 🛒:\n\n{formatted_items}")
+
+        # Reset user state
+        states[chat_id] = "start"
+
 
     save_states(states)
     return {"ok": True}
