@@ -1,4 +1,7 @@
 import requests
+from pymongo import MongoClient
+from pymongo.server_api import ServerApi
+import os
 
 
 def get_recipe(recipe, api_key):
@@ -44,3 +47,58 @@ def display_shopping_list(id, api_key):
     shopping_list += f"\n\n🖼 Image: {image}"
     
     return shopping_list
+
+def find_checkers_ingredients(ingredients):
+    uri = os.getenv("uri")
+    if not uri:
+        raise ValueError("MongoDB Atlas URI not found in environment variables.")
+    
+    client = MongoClient(uri, server_api=ServerApi('1'))
+    collection = client["ProductData"]["Products"]
+
+    results_by_ingredient = {}
+
+    for ingredient in ingredients:
+        name = ingredient['name']
+        category = ingredient['category']
+        pipeline = [
+            {
+                "$search": {
+                    "index": "default",
+                    "compound": {
+                        "should": [
+                            {
+                                "text": {
+                                    "query": name,
+                                    "path": "name",
+                                    "score": { "boost": { "value": 5 } }
+                                }
+                            },
+                            {
+                                "text": {
+                                    "query": category,
+                                    "path": "displayCategories",
+                                    "score": { "boost": { "value": 1 } }
+                                }
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "$addFields": {
+                    "score": { "$meta": "searchScore" }
+                }
+            },
+            {
+                "$sort": { "score": -1 }
+            },
+            {
+                "$limit": 5
+            }
+        ]
+
+        results = list(collection.aggregate(pipeline))
+        results_by_ingredient[name] = results
+
+    return results_by_ingredient
