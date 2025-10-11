@@ -16,39 +16,8 @@ def get_recipe(recipe, api_key):
     id = response['results'][0]['id']
     return id
 
-def display_shopping_list(id, api_key):
-    ingredient_url = f'https://api.spoonacular.com/recipes/{id}/information'
-    info_params = {'apiKey': api_key}
-
-    ingredient_response = requests.get(ingredient_url, params=info_params).json()
-
-    ingredients = []
-    for item in ingredient_response['extendedIngredients']:
-        metric = item.get('measures', {}).get('metric', {})
-        amount = metric.get('amount', item['amount'])
-        unit = metric.get('unitLong', item['unit'])
-
-        # Convert float to int if whole number
-        if isinstance(amount, float) and amount.is_integer():
-            amount = int(amount)
-
-        meta_str = f" ({', '.join(item['meta'])})" if item.get('meta') else ""
-        ingredients.append(f"• {amount} {unit} {item['name']}{meta_str}")
-
-    # Gather recipe info
-    title = ingredient_response['title']
-    image = ingredient_response['image']
-    ready_in = ingredient_response['readyInMinutes']
-    servings = ingredient_response['servings']
-
-    # Build the message string
-    shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes | 🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n"
-    shopping_list += "\n".join(ingredients)
-    shopping_list += f"\n\n🖼 Image: {image}"
-    
-    return shopping_list
-
-def find_checkers_ingredients(ingredients):
+def find_checkers_top_product(ingredients):
+    """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
     uri = os.getenv("uri")
     if not uri:
         raise ValueError("MongoDB Atlas URI not found in environment variables.")
@@ -56,11 +25,11 @@ def find_checkers_ingredients(ingredients):
     client = MongoClient(uri, server_api=ServerApi('1'))
     collection = client["ProductData"]["Products"]
 
-    results_by_ingredient = {}
+    top_results = {}
 
     for ingredient in ingredients:
         name = ingredient['name']
-        category = ingredient['category']
+        category = ingredient.get('aisle', '')
         pipeline = [
             {
                 "$search": {
@@ -71,34 +40,83 @@ def find_checkers_ingredients(ingredients):
                                 "text": {
                                     "query": name,
                                     "path": "name",
-                                    "score": { "boost": { "value": 5 } }
+                                    "score": {"boost": {"value": 5}}
                                 }
                             },
                             {
                                 "text": {
                                     "query": category,
                                     "path": "displayCategories",
-                                    "score": { "boost": { "value": 1 } }
+                                    "score": {"boost": {"value": 1}}
                                 }
                             }
                         ]
                     }
                 }
             },
-            {
-                "$addFields": {
-                    "score": { "$meta": "searchScore" }
-                }
-            },
-            {
-                "$sort": { "score": -1 }
-            },
-            {
-                "$limit": 5
-            }
+            {"$addFields": {"score": {"$meta": "searchScore"}}},
+            {"$sort": {"score": -1}},
+            {"$limit": 1},  # only top product
+            {"$project": {"name": 1, "priceWithoutDecimal": 1, "product_url": 1, "score": 1}}
         ]
 
         results = list(collection.aggregate(pipeline))
-        results_by_ingredient[name] = results
+        top_results[name] = results[0] if results else None
 
-    return results_by_ingredient
+    return top_results
+
+def display_shopping_list(recipe_id, api_key):
+    """Fetch recipe info and enrich ingredients with Checkers top product matches, formatted for Telegram/Discord."""
+    ingredient_url = f'https://api.spoonacular.com/recipes/{recipe_id}/information'
+    info_params = {'apiKey': api_key}
+
+    ingredient_response = requests.get(ingredient_url, params=info_params).json()
+
+    # Prepare ingredients for DB search
+    ingredients_for_search = []
+    for item in ingredient_response['extendedIngredients']:
+        ingredients_for_search.append({
+            "name": item['name'],
+            "aisle": item.get('aisle', '')
+        })
+
+    # Get top product from Checkers DB
+    checkers_results = find_checkers_top_product(ingredients_for_search)
+
+    # Build message string
+    title = ingredient_response['title']
+    image = ingredient_response['image']
+    ready_in = ingredient_response['readyInMinutes']
+    servings = ingredient_response['servings']
+
+    shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes | 🍴 Servings: {servings}\n\n🛒 *Ingredients & Top Products:*\n"
+
+    for item in ingredient_response['extendedIngredients']:
+        name = item['name']
+        metric = item.get('measures', {}).get('metric', {})
+        amount = metric.get('amount', item['amount'])
+        unit = metric.get('unitLong', item['unit'])
+        if isinstance(amount, float) and amount.is_integer():
+            amount = int(amount)
+        meta_str = f" ({', '.join(item['meta'])})" if item.get('meta') else ""
+
+        shopping_list += f"• {amount} {unit} {name}\n"
+
+        top_product = checkers_results.get(name)
+        if top_product:
+            # Telegram/Discord clickable link
+            product_url = top_product.get('product_url', 'No URL')
+            product_name = top_product.get('name', 'Unknown')
+            price = top_product.get('priceWithoutDecimal')
+            if price is not None:
+                try:
+                    price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
+                except (ValueError, TypeError):
+                    price = 'N/A'
+            else:
+                price = 'N/A'
+            shopping_list += f"    - [{product_name}]({product_url}) | R{price}\n"
+
+    shopping_list += f"\n🖼 Image: {image}"
+
+    return shopping_list

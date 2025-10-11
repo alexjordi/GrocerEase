@@ -4,3 +4,4 @@ gunicorn==23.0.0
 uvicorn[standard]
 python-dotenv
 spoonacular==3.0
+pymongo

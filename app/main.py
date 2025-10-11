@@ -57,16 +57,23 @@ def save_states(states):
         logger.error(f"Failed to save states: {e}")
 
 
-def send_message(chat_id, text, reply_markup=None):
-    data = {"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}
+def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
+    data = {
+        "chat_id": chat_id, 
+        "text": text, 
+        "parse_mode": "Markdown",
+        "disable_web_page_preview": disable_web_preview  # Keeps messages clean
+    }
     if reply_markup:
         data["reply_markup"] = reply_markup
     try:
         resp = requests.post(f"{API_URL}/sendMessage", json=data)
         resp.raise_for_status()
         logger.info(f"Sent message to {chat_id}")
+        return resp.json()  # Return response in case you need it
     except requests.RequestException as e:
         logger.error(f"Failed to send message to {chat_id}: {e}")
+        return None
 
 
 def reset_inactive_users(states):
