@@ -19,12 +19,25 @@ if os.getenv("RENDER") is None:
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
 SPOONACULAR_KEY = os.getenv("SPOONACULAR_KEY")
-API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
+
+# --- Check required environment variables ---
+missing_keys = []
+if not TELEGRAM_TOKEN:
+    missing_keys.append("TELEGRAM_TOKEN")
+if not SPOONACULAR_KEY:
+    missing_keys.append("SPOONACULAR_KEY")
+
+if missing_keys:
+    logger.error(f"Missing required environment variables: {', '.join(missing_keys)}")
+    raise RuntimeError(f"Cannot start app. Missing required environment variables: {', '.join(missing_keys)}")
+else:
+    logger.info("All required environment variables found ✅")
+
 
 app = FastAPI()
 STATE_FILE = "user_states.json"
 STATE_TIMEOUT = timedelta(minutes=2)  # Reset state if inactive for 2 minutes
-
+API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
 # --- Helpers ---
 def load_states():
@@ -86,7 +99,6 @@ def reset_inactive_users(states):
 async def telegram_webhook(req: Request):
     try:
         update = await req.json()
-        logger.info(f"Received update: {update}")
     except json.JSONDecodeError:
         logger.error("Invalid JSON received in webhook")
         return {"ok": False, "error": "Invalid JSON"}
