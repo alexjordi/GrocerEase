@@ -3,6 +3,7 @@ import requests
 import os
 import json
 import logging
+from datetime import datetime, timedelta
 from .functions.functions import get_recipe, get_ingredients
 
 # --- Logging setup ---
@@ -12,7 +13,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Only load dotenv locally (not in Render)
 if os.getenv("RENDER") is None:
     from dotenv import load_dotenv
     load_dotenv()
@@ -23,6 +23,7 @@ API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
 app = FastAPI()
 STATE_FILE = "user_states.json"
+STATE_TIMEOUT = timedelta(minutes=2)  # Reset state if inactive for 2 minutes
 
 
 # --- Helpers ---
@@ -30,11 +31,8 @@ def load_states():
     try:
         with open(STATE_FILE, "r") as f:
             return json.load(f)
-    except FileNotFoundError:
-        logger.warning(f"{STATE_FILE} not found. Starting with empty states.")
-        return {}
-    except json.JSONDecodeError:
-        logger.error(f"Failed to decode {STATE_FILE}. Starting with empty states.")
+    except (FileNotFoundError, json.JSONDecodeError):
+        logger.warning(f"{STATE_FILE} not found or invalid. Starting empty states.")
         return {}
 
 
@@ -58,6 +56,17 @@ def send_message(chat_id, text, reply_markup=None):
         logger.error(f"Failed to send message to {chat_id}: {e}")
 
 
+def reset_inactive_users(states):
+    now = datetime.utcnow()
+    for chat_id, info in list(states.items()):
+        last_time_str = info.get("last_time")
+        if last_time_str:
+            last_time = datetime.fromisoformat(last_time_str)
+            if now - last_time > STATE_TIMEOUT:
+                logger.info(f"Resetting state for user {chat_id} due to inactivity")
+                states[chat_id] = {"state": "start", "last_time": None}
+
+
 # --- Webhook endpoint ---
 @app.post("/message")
 async def telegram_webhook(req: Request):
@@ -68,12 +77,14 @@ async def telegram_webhook(req: Request):
         return {"ok": False, "error": "Invalid JSON"}
 
     states = load_states()
+    reset_inactive_users(states)
 
     try:
         if "message" in update:
             chat_id = str(update["message"]["chat"]["id"])
             text = update["message"].get("text", "")
-            state = states.get(chat_id, "start")
+            user_info = states.get(chat_id, {"state": "start", "last_time": None})
+            state = user_info.get("state", "start")
 
             if state == "start":
                 send_message(
@@ -85,15 +96,15 @@ async def telegram_webhook(req: Request):
                         "resize_keyboard": True,
                     },
                 )
-                states[chat_id] = "choose_option"
+                states[chat_id] = {"state": "choose_option", "last_time": datetime.utcnow().isoformat()}
 
             elif state == "choose_option":
                 if "Create" in text:
                     send_message(chat_id, "Great! 🍳 What meal do you have in mind?")
-                    states[chat_id] = "waiting_for_meal"
+                    states[chat_id] = {"state": "waiting_for_meal", "last_time": datetime.utcnow().isoformat()}
                 elif "View" in text:
                     send_message(chat_id, "📂 Feature coming soon!")
-                    states[chat_id] = "start"
+                    states[chat_id] = {"state": "start", "last_time": None}
                 else:
                     send_message(chat_id, "Please choose one of the options 👆")
 
@@ -108,7 +119,7 @@ async def telegram_webhook(req: Request):
                 except Exception as e:
                     logger.error(f"Error fetching recipe/ingredients for '{meal}': {e}")
                     send_message(chat_id, "Oops! Something went wrong while fetching your recipe. Please try again later.")
-                states[chat_id] = "start"
+                states[chat_id] = {"state": "start", "last_time": None}
 
         save_states(states)
     except Exception as e:
