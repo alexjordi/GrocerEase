@@ -4,7 +4,7 @@ import os
 import json
 import logging
 from datetime import datetime, timedelta
-from .functions.functions import get_recipe, get_ingredients
+from .functions.functions import get_recipe, display_shopping_list
 
 # --- Logging setup ---
 logging.basicConfig(
@@ -118,7 +118,7 @@ async def telegram_webhook(req: Request):
                     chat_id,
                     "Hey 👋 What do you want to do today?",
                     reply_markup={
-                        "keyboard": [["🛒 Create list"], ["📂 View lists"]],
+                        "keyboard": [["🛒 Create Meal"], ["📂 View lists"]],
                         "one_time_keyboard": True,
                         "resize_keyboard": True,
                     },
@@ -127,22 +127,20 @@ async def telegram_webhook(req: Request):
 
             elif state == "choose_option":
                 if "Create" in text:
-                    send_message(chat_id, "Great! 🍳 What meal do you have in mind?")
+                    send_message(chat_id, "Great! 🍳 What meal do you have in mind? Eg. Spaghetti Bolognese.")
                     states[chat_id] = {"state": "waiting_for_meal", "last_time": datetime.utcnow().isoformat()}
                 elif "View" in text:
                     send_message(chat_id, "📂 Feature coming soon!")
                     states[chat_id] = {"state": "start", "last_time": None}
                 else:
-                    send_message(chat_id, "Please choose one of the options 👆")
+                    send_message(chat_id, "Please choose one of the options 👇")
 
             elif state == "waiting_for_meal":
                 meal = text
                 try:
                     recipe_id = get_recipe(meal, SPOONACULAR_KEY)
-                    ingredients = get_ingredients(recipe_id, SPOONACULAR_KEY)
-                    ingredients.sort()
-                    formatted_items = "\n".join([f"• {item}" for item in ingredients])
-                    send_message(chat_id, f"Here’s your shopping list for *{meal}* 🛒:\n\n{formatted_items}")
+                    message = display_shopping_list(recipe_id, SPOONACULAR_KEY)
+                    send_message(chat_id, message)
                 except Exception as e:
                     logger.error(f"Error fetching recipe/ingredients for '{meal}': {e}")
                     send_message(chat_id, "Oops! Something went wrong while fetching your recipe. Please try again later.")
