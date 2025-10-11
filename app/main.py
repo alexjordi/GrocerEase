@@ -2,7 +2,7 @@ from fastapi import FastAPI, Request
 import requests
 import os
 import json
-from functions.functions import get_recipe, get_ingredients
+from .functions.functions import get_recipe, get_ingredients
 
 
 # Only load dotenv locally (not in Render)
