@@ -165,7 +165,7 @@ def get_user_state(chat_id: str, users_collection) -> dict:
             # Check if user has been inactive
             if datetime.utcnow() - last_updated > STATE_TIMEOUT:
                 logger.info(f"Resetting state for user {chat_id} due to inactivity")
-                return reset_user_state(chat_id)
+                return reset_user_state(chat_id, users_collection)
         return {
             "state": user.get("state", "start"),
             "last_updated": last_updated
