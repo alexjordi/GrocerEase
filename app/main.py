@@ -1,10 +1,11 @@
 from fastapi import FastAPI, Request
-import requests
+from pymongo import MongoClient
+from pymongo.server_api import ServerApi
 import os
 import json
 import logging
 from datetime import datetime, timedelta
-from .functions.functions import get_recipe, display_shopping_list
+from .functions.functions import get_recipe, display_shopping_list, send_message, get_user_state, update_user_state, reset_user_state
 
 # --- Logging setup ---
 logging.basicConfig(
@@ -17,89 +18,25 @@ if os.getenv("RENDER") is None:
     from dotenv import load_dotenv
     load_dotenv()
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
-SPOONACULAR_KEY = os.getenv("SPOONACULAR_KEY")
-
-# --- Check required environment variables ---
-missing_keys = []
-if not TELEGRAM_TOKEN:
-    missing_keys.append("TELEGRAM_TOKEN")
-if not SPOONACULAR_KEY:
-    missing_keys.append("SPOONACULAR_KEY")
-
-if missing_keys:
-    logger.error(f"Missing required environment variables: {', '.join(missing_keys)}")
-    raise RuntimeError(f"Cannot start app. Missing required environment variables: {', '.join(missing_keys)}")
+REQUIRED_ENV_VARS = ["SPOONACULAR_KEY", "TELEGRAM_TOKEN", "GEMINI_API_KEY", "SHORT_IO_KEY", "uri"]
+missing_vars = [var for var in REQUIRED_ENV_VARS if not os.getenv(var)]
+if missing_vars:
+    error_msg = f"Missing required environment variables: {', '.join(missing_vars)}"
+    logger.error(error_msg)
+    raise RuntimeError(f"Cannot start app. {error_msg}")
 else:
     logger.info("All required environment variables found ✅")
 
 
 app = FastAPI()
-STATE_FILE = "user_states.json"
-STATE_TIMEOUT = timedelta(minutes=2)  # Reset state if inactive for 2 minutes
-API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
-# --- Helpers ---
-def load_states():
-    try:
-        with open(STATE_FILE, "r") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        logger.warning(f"{STATE_FILE} not found or invalid. Starting empty states.")
-        return {}
-
-
-def save_states(states):
-    try:
-        with open(STATE_FILE, "w") as f:
-            json.dump(states, f)
-    except Exception as e:
-        logger.error(f"Failed to save states: {e}")
-
-
-def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
-    data = {
-        "chat_id": chat_id, 
-        "text": text, 
-        "parse_mode": "Markdown",
-        "disable_web_page_preview": disable_web_preview  # Keeps messages clean
-    }
-    if reply_markup:
-        data["reply_markup"] = reply_markup
-    try:
-        resp = requests.post(f"{API_URL}/sendMessage", json=data)
-        resp.raise_for_status()
-        logger.info(f"Sent message to {chat_id}")
-        return resp.json()  # Return response in case you need it
-    except requests.RequestException as e:
-        logger.error(f"Failed to send message to {chat_id}: {e}")
-        return None
-
-
-def reset_inactive_users(states):
-    now = datetime.utcnow()
-    for chat_id, info in list(states.items()):
-        # Ensure info is a dict
-        if isinstance(info, str):
-            info = {"state": info, "last_time": None}
-
-        last_time_str = info.get("last_time")
-        if last_time_str:
-            try:
-                last_time = datetime.fromisoformat(last_time_str)
-                if now - last_time > STATE_TIMEOUT:
-                    logger.info(f"Resetting state for user {chat_id} due to inactivity")
-                    states[chat_id] = {"state": "start", "last_time": None}
-                else:
-                    # Keep the existing info
-                    states[chat_id] = info
-            except Exception as e:
-                logger.warning(f"Failed to parse last_time for user {chat_id}: {e}")
-                states[chat_id] = {"state": "start", "last_time": None}
-        else:
-            states[chat_id] = info
-
-
+# --- MongoDB setup ---
+MONGO_URI = os.getenv("uri")
+client = MongoClient(MONGO_URI, server_api=ServerApi('1'))
+db_users = client.get_database("Users") 
+users_collection = db_users.get_collection("userStates")
+db_products = client.get_database("ProductData") 
+products_collection = db_products.get_collection("Products")
 
 # --- Webhook endpoint ---
 @app.post("/message")
@@ -110,51 +47,90 @@ async def telegram_webhook(req: Request):
         logger.error("Invalid JSON received in webhook")
         return {"ok": False, "error": "Invalid JSON"}
 
-    states = load_states()
-    reset_inactive_users(states)
-
     try:
         if "message" in update:
             chat_id = str(update["message"]["chat"]["id"])
-            text = update["message"].get("text", "")
-            user_info = states.get(chat_id, {"state": "start", "last_time": None})
+            text = update["message"].get("text", "").strip()
+            
+            # Get current user state from MongoDB
+            user_info = get_user_state(chat_id, users_collection)
             state = user_info.get("state", "start")
+
+            # Handle restart command at any time
+            if text.lower() in ["/restart", "/start", "restart", "🔄 restart"]:
+                reset_user_state(chat_id, users_collection)
+                send_message(
+                    chat_id,
+                    "Starting fresh! 🔄\n\nHey 👋 What do you want to do today?",
+                    reply_markup={
+                        "keyboard": [["🛒 Create Meal"], ["📂 View lists"], ["🔄 Restart"]],
+                        "one_time_keyboard": False,
+                        "resize_keyboard": True,
+                    },
+                )
+                update_user_state(chat_id, "choose_option", users_collection)
+                return {"ok": True}
 
             if state == "start":
                 send_message(
                     chat_id,
                     "Hey 👋 What do you want to do today?",
                     reply_markup={
-                        "keyboard": [["🛒 Create Meal"], ["📂 View lists"]],
-                        "one_time_keyboard": True,
+                        "keyboard": [["🛒 Create Meal"], ["📂 View lists"], ["🔄 Restart"]],
+                        "one_time_keyboard": False,
                         "resize_keyboard": True,
                     },
                 )
-                states[chat_id] = {"state": "choose_option", "last_time": datetime.utcnow().isoformat()}
+                update_user_state(chat_id, "choose_option", users_collection)
 
             elif state == "choose_option":
-                if "Create" in text:
+                if "Create" in text or "🛒" in text:
                     send_message(chat_id, "Great! 🍳 What meal do you have in mind? Eg. Spaghetti Bolognese.")
-                    states[chat_id] = {"state": "waiting_for_meal", "last_time": datetime.utcnow().isoformat()}
-                elif "View" in text:
+                    update_user_state(chat_id, "waiting_for_meal", users_collection)
+                elif "View" in text or "📂" in text:
                     send_message(chat_id, "📂 Feature coming soon!")
-                    states[chat_id] = {"state": "start", "last_time": None}
                 else:
                     send_message(chat_id, "Please choose one of the options 👇")
 
             elif state == "waiting_for_meal":
                 meal = text
                 try:
-                    recipe_id = get_recipe(meal, SPOONACULAR_KEY)
-                    message = display_shopping_list(recipe_id, SPOONACULAR_KEY)
+                    send_message(chat_id, f"🔍 Searching for '{meal}'...")
+                    recipe_id = get_recipe(meal, os.getenv("SPOONACULAR_KEY"))
+                    message = display_shopping_list(recipe_id, os.getenv("SPOONACULAR_KEY"), products_collection)
                     send_message(chat_id, message)
                 except Exception as e:
                     logger.error(f"Error fetching recipe/ingredients for '{meal}': {e}")
                     send_message(chat_id, "Oops! Something went wrong while fetching your recipe. Please try again later.")
-                states[chat_id] = {"state": "start", "last_time": None}
+                reset_user_state(chat_id, users_collection)
 
-        save_states(states)
     except Exception as e:
         logger.error(f"Unhandled error processing update: {e}")
+        return {"ok": False, "error": str(e)}
 
     return {"ok": True}
+
+@app.get("/")
+async def root():
+    return {"status": "Bot is running", "timestamp": datetime.utcnow().isoformat()}
+
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint"""
+    try:
+        # Test MongoDB connection
+        client.admin.command('ping')
+        return {
+            "status": "healthy",
+            "database": "connected",
+            "timestamp": datetime.utcnow().isoformat()
+        }
+    except Exception as e:
+        logger.error(f"Health check failed: {e}")
+        return {
+            "status": "unhealthy",
+            "database": "disconnected",
+            "error": str(e),
+            "timestamp": datetime.utcnow().isoformat()
+        }

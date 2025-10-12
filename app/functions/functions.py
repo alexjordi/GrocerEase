@@ -2,28 +2,60 @@ import requests
 from pymongo import MongoClient
 from pymongo.server_api import ServerApi
 import os
+from datetime import datetime, timedelta
+import logging
 
+# --- Logging setup ---
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s"
+)
+logger = logging.getLogger(__name__)
+
+# Constants
+STATE_TIMEOUT = timedelta(minutes=5)
+
+
+def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
+    TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+    API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
+    
+    data = {
+        "chat_id": chat_id, 
+        "text": text, 
+        "parse_mode": "Markdown",
+        "disable_web_page_preview": disable_web_preview
+    }
+    if reply_markup:
+        data["reply_markup"] = reply_markup
+    try:
+        resp = requests.post(f"{API_URL}/sendMessage", json=data)
+        resp.raise_for_status()
+        logger.info(f"Sent message to {chat_id}")
+        return resp.json()
+    except requests.RequestException as e:
+        logger.error(f"Failed to send message to {chat_id}: {e}")
+        return None
 
 def get_recipe(recipe, api_key):
+    SPOONACULAR_KEY = os.getenv("SPOONACULAR_KEY")
+
     url = 'https://api.spoonacular.com/recipes/complexSearch'
     params = {'query': recipe, 
               'number': 1, 
               'sort': 'meta-score',
               'sortDirection':'desc',
-              'apiKey': api_key}              
+              'apiKey': SPOONACULAR_KEY}              
 
     response = requests.get(url, params=params).json()
     id = response['results'][0]['id']
     return id
 
-def find_checkers_top_product(ingredients):
+def find_checkers_top_product(ingredients, collection):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
     uri = os.getenv("uri")
     if not uri:
         raise ValueError("MongoDB Atlas URI not found in environment variables.")
-    
-    client = MongoClient(uri, server_api=ServerApi('1'))
-    collection = client["ProductData"]["Products"]
 
     top_results = {}
 
@@ -65,7 +97,7 @@ def find_checkers_top_product(ingredients):
 
     return top_results
 
-def display_shopping_list(recipe_id, api_key):
+def display_shopping_list(recipe_id, api_key, collection):
     """Fetch recipe info and enrich ingredients with Checkers top product matches, formatted for Telegram/Discord."""
     ingredient_url = f'https://api.spoonacular.com/recipes/{recipe_id}/information'
     info_params = {'apiKey': api_key}
@@ -81,7 +113,7 @@ def display_shopping_list(recipe_id, api_key):
         })
 
     # Get top product from Checkers DB
-    checkers_results = find_checkers_top_product(ingredients_for_search)
+    checkers_results = find_checkers_top_product(ingredients_for_search, collection)
 
     # Build message string
     title = ingredient_response['title']
@@ -115,8 +147,60 @@ def display_shopping_list(recipe_id, api_key):
                     price = 'N/A'
             else:
                 price = 'N/A'
-            shopping_list += f"    - [{product_name}]({product_url}) | R{price}\n"
+            shopping_list += f"    - [{product_name}]({product_url}) | {price}\n"
 
     shopping_list += f"\n🖼 Image: {image}"
 
     return shopping_list
+
+
+# --- MongoDB Helpers ---
+def get_user_state(chat_id: str, users_collection) -> dict:
+    """Get user state from MongoDB"""
+    user = users_collection.find_one({"chat_id": chat_id})
+    
+    if user:
+        last_updated = user.get("last_updated")
+        if last_updated:
+            # Check if user has been inactive
+            if datetime.utcnow() - last_updated > STATE_TIMEOUT:
+                logger.info(f"Resetting state for user {chat_id} due to inactivity")
+                return reset_user_state(chat_id)
+        return {
+            "state": user.get("state", "start"),
+            "last_updated": last_updated
+        }
+    else:
+        # New user - create initial state
+        return reset_user_state(chat_id, users_collection)
+    
+def update_user_state(chat_id: str, state: str, users_collection):
+    """Update user state in MongoDB"""
+    users_collection.update_one(
+        {"chat_id": chat_id},
+        {
+            "$set": {
+                "chat_id": chat_id,
+                "state": state,
+                "last_updated": datetime.utcnow()
+            }
+        },
+        upsert=True
+    )
+    logger.info(f"Updated state for user {chat_id} to '{state}'")
+
+def reset_user_state(chat_id: str, users_collection) -> dict:
+    """Reset user state to start"""
+    users_collection.update_one(
+        {"chat_id": chat_id},
+        {
+            "$set": {
+                "chat_id": chat_id,
+                "state": "start",
+                "last_updated": datetime.utcnow()
+            }
+        },
+        upsert=True
+    )
+    logger.info(f"Reset state for user {chat_id}")
+    return {"state": "start", "last_updated": None}
