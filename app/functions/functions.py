@@ -4,6 +4,9 @@ from pymongo.server_api import ServerApi
 import os
 from datetime import datetime, timedelta
 import logging
+from pydantic import BaseModel, ConfigDict
+import json
+from openai import OpenAI
 
 # --- Logging setup ---
 logging.basicConfig(
@@ -37,31 +40,65 @@ def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
         logger.error(f"Failed to send message to {chat_id}: {e}")
         return None
 
-def get_recipe(recipe, api_key):
-    SPOONACULAR_KEY = os.getenv("SPOONACULAR_KEY")
+def get_recipe(recipe_input):
+    class Ingredient(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        name: str
+        amount: str
+        unit: str
+        category: str
 
-    url = 'https://api.spoonacular.com/recipes/complexSearch'
-    params = {'query': recipe, 
-              'number': 1, 
-              'sort': 'meta-score',
-              'sortDirection':'desc',
-              'apiKey': SPOONACULAR_KEY}              
+    class Recipe(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        name: str
+        readyIn: int
+        servings: int
+        ingredients: list[Ingredient]
+        instructions: list[str]
+        allergens: list[str]
+        vegan: bool
+        vegetarian: bool
+    
+    schema = Recipe.model_json_schema()
+    CATEGORIES = ["Meat","Fresh Vegetables","Fruits","Dairy","Bakery","Frozen","Snacks",
+                  "Beverages","Pantry","Condiments","Household","Personal Care","Seafood",
+                  "Pet","Other"]
+    
+    categories_str = ", ".join(CATEGORIES)
 
-    response = requests.get(url, params=params).json()
-    id = response['results'][0]['id']
-    return id
+
+    instruction = f""""You are a recipe bot. You will create a recipe based on the meal description provided.
+    The recipe should include a list of ingredients and step-by-step cooking instructions. 
+    Ensure the recipe is easy to follow and uses common cooking terms.
+    All measurements should be in metric.
+    You must make sure to include allergens in the recipe.
+
+    Each ingredient should include a category from one of the following: {categories_str}
+    """
+
+    client = OpenAI()
+    MODEL_NAME = "gpt-4o-mini"
+    response = client.responses.create(
+        model=MODEL_NAME,
+        instructions=instruction,
+        input=recipe_input,
+        text={"format": {"type": "json_schema",
+                "name": "Recipe",
+                "strict": True,
+                "schema": schema}
+        }
+        )
+
+    return json.loads(response.output_text)
 
 def find_checkers_top_product(ingredients, collection):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
-    uri = os.getenv("uri")
-    if not uri:
-        raise ValueError("MongoDB Atlas URI not found in environment variables.")
 
     top_results = {}
 
     for ingredient in ingredients:
         name = ingredient['name']
-        category = ingredient.get('aisle', '')
+        category = ingredient['category']
         pipeline = [
             {
                 "$search": {
@@ -97,40 +134,24 @@ def find_checkers_top_product(ingredients, collection):
 
     return top_results
 
-def display_shopping_list(recipe_id, api_key, collection):
-    """Fetch recipe info and enrich ingredients with Checkers top product matches, formatted for Telegram/Discord."""
-    ingredient_url = f'https://api.spoonacular.com/recipes/{recipe_id}/information'
-    info_params = {'apiKey': api_key}
-
-    ingredient_response = requests.get(ingredient_url, params=info_params).json()
-
-    # Prepare ingredients for DB search
-    ingredients_for_search = []
-    for item in ingredient_response['extendedIngredients']:
-        ingredients_for_search.append({
-            "name": item['name'],
-            "aisle": item.get('aisle', '')
-        })
+def display_shopping_list(recipe_response, collection):
 
     # Get top product from Checkers DB
-    checkers_results = find_checkers_top_product(ingredients_for_search, collection)
+    checkers_results = find_checkers_top_product(recipe_response['ingredients'], collection)
 
     # Build message string
-    title = ingredient_response['title']
-    image = ingredient_response['image']
-    ready_in = ingredient_response['readyInMinutes']
-    servings = ingredient_response['servings']
+    title = recipe_response['name']
+    ready_in = recipe_response['readyIn']
+    servings = recipe_response['servings']
 
     shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes | 🍴 Servings: {servings}\n\n🛒 *Ingredients & Top Products:*\n"
 
-    for item in ingredient_response['extendedIngredients']:
+    for item in recipe_response['ingredients']:
         name = item['name']
-        metric = item.get('measures', {}).get('metric', {})
-        amount = metric.get('amount', item['amount'])
-        unit = metric.get('unitLong', item['unit'])
+        amount = item['amount']
+        unit = item['unit']
         if isinstance(amount, float) and amount.is_integer():
             amount = int(amount)
-        meta_str = f" ({', '.join(item['meta'])})" if item.get('meta') else ""
 
         shopping_list += f"• {amount} {unit} {name}\n"
 
@@ -148,8 +169,6 @@ def display_shopping_list(recipe_id, api_key, collection):
             else:
                 price = 'N/A'
             shopping_list += f"    - [{product_name}]({product_url}) | {price}\n"
-
-    shopping_list += f"\n🖼 Image: {image}"
 
     return shopping_list
 
