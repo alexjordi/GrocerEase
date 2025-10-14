@@ -69,9 +69,9 @@ def get_recipe(recipe_input):
 
     instruction = f""""You are a recipe bot. You will create a recipe based on the meal description provided.
     The recipe should include a list of ingredients and step-by-step cooking instructions. 
-    Ensure the recipe is easy to follow and uses common cooking terms.
-    All measurements should be in metric.
+    All measurements should be in metric and you should use shorthand units.
     You must make sure to include allergens in the recipe.
+    You must use South African names and spelling for ingredients and cooking terms.
 
     Each ingredient should include a category from one of the following: {categories_str}
     """

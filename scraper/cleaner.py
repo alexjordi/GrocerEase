@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 load_dotenv()
 
 # --- Configuration ---
-INPUT_FILENAME = 'checkers_products.json'
+INPUT_FILENAME = 'checkers_products_full.json'
 OUTPUT_FILENAME = 'clean_data.json'
 MODEL_NAME = 'gpt-5-nano'
 EMBED_MODEL = "text-embedding-3-small"
@@ -134,6 +134,7 @@ def process_product_data():
 
     print(f"⏳ Processing items with OpenAI...")
     for i, item in enumerate(data):
+        print(f"Processing item {i + 1}/{len(data)}: {item.get('name', 'N/A')}")
         initial_clean_item = clean_unimportant_stuff(item)
 
         # AI cleaning
@@ -149,8 +150,6 @@ def process_product_data():
         final_clean_item["embedding"] = generate_embedding(client, embedding_text)
 
         cleaned_data.append(final_clean_item)
-        if i == 5:
-            break
 
     # Deduplicate by id
     distinct = list({d['id']: d for d in cleaned_data}.values())
@@ -168,7 +167,6 @@ def process_product_data():
 
 if __name__ == "__main__":
     all_products = process_product_data()
-    breakpoint()
     # Connect to MongoDB
     uri = os.getenv("uri")
     client = MongoClient(uri, server_api=ServerApi('1'))

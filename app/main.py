@@ -100,7 +100,6 @@ async def telegram_webhook(req: Request):
                     message = display_shopping_list(recipe_response, products_collection)
                     send_message(chat_id, message)
                 except Exception as e:
-                    breakpoint()
                     logger.error(f"Error fetching recipe/ingredients for '{meal}': {e}")
                     send_message(chat_id, "Oops! Something went wrong while fetching your recipe. Please try again later.")
                 reset_user_state(chat_id, users_collection)
