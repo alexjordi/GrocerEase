@@ -207,10 +207,10 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 *.ipynb
-/bin.ipynb
-/scraper/clean_data.json
-/scraper/clean_data_sample.json
-/scraper/checkers_products.json
-/scraper/checkers_products_test_sample.json
-/scraper/checkers_products_full.json
-/scraper/jsons
+bin.ipynb
+scraper/clean_data.json
+scraper/clean_data_sample.json
+scraper/checkers_products.json
+scraper/checkers_products_test_sample.json
+scraper/checkers_products_full.json
+scraper/jsons
