@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict
 load_dotenv()
 
 # --- Configuration ---
-INPUT_FILENAME = 'checkers_products_full.json'
-OUTPUT_FILENAME = 'clean_data.json'
+INPUT_FILENAME = 'checkers_products_test_sample.json'
+OUTPUT_FILENAME = 'clean_data_sample.json'
 MODEL_NAME = 'gpt-5-nano'
 EMBED_MODEL = "text-embedding-3-small"
 
@@ -68,8 +68,9 @@ def openai_clean_data(client: OpenAI, item_data: dict, switch: bool) -> dict:
     if not switch:
         return {}
 
-    combined_description = f"Name: {item_data.get('name', '')}\n" \
-                           f"Description: {item_data.get('description', '')}\n"
+    item = {'name': item_data['name'], 
+            'description': item_data['description'], 
+            'old_category': item_data['displayCategories']}
 
     categories_str = ", ".join(CATEGORIES)
 
@@ -86,7 +87,7 @@ def openai_clean_data(client: OpenAI, item_data: dict, switch: bool) -> dict:
         response = client.responses.create(
             model=MODEL_NAME,
             instructions=instruction,
-            input=json.dumps(combined_description),
+            input=json.dumps(item),
             text={"format": {"type": "json_schema",
                   "name": "Product",
                   "strict": True,
@@ -144,9 +145,7 @@ def process_product_data():
         final_clean_item = {**initial_clean_item, **openai_results}
 
         # Generate embedding
-        embedding_text = f"{final_clean_item.get('name', '')} " \
-                         f"{final_clean_item.get('description', '')} " \
-                         f"{final_clean_item.get('short_summary_clean', '')}"
+        embedding_text = f"Ingredient: {final_clean_item['name']} (category: {final_clean_item['category']})"
         final_clean_item["embedding"] = generate_embedding(client, embedding_text)
 
         cleaned_data.append(final_clean_item)

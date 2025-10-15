@@ -94,44 +94,31 @@ def get_recipe(recipe_input):
 def find_checkers_top_product(ingredients, collection):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
 
-    top_results = {}
+    names = [ing['name'] for ing in ingredients]
+    embedding_texts = [f"Ingredient: {ing['name']} (category: {ing['category']})" for ing in ingredients]
+    # batch embeddings
+    open_ai_client = OpenAI()
+    embeddings = generate_embeddings_batch(open_ai_client, embedding_texts)
 
-    for ingredient in ingredients:
-        name = ingredient['name']
-        category = ingredient['category']
+    top_results = {}
+    for name, embedding in zip(names, embeddings):
         pipeline = [
             {
-                "$search": {
-                    "index": "default",
-                    "compound": {
-                        "should": [
-                            {
-                                "text": {
-                                    "query": name,
-                                    "path": "name",
-                                    "score": {"boost": {"value": 5}}
-                                }
-                            },
-                            {
-                                "text": {
-                                    "query": category,
-                                    "path": "displayCategories",
-                                    "score": {"boost": {"value": 1}}
-                                }
-                            }
-                        ]
-                    }
+                "$vectorSearch": {
+                    "queryVector": embedding,
+                    "path": "embedding",
+                    "numCandidates": 100,
+                    "limit": 1,
+                    "index": "vector_index"
                 }
-            },
-            {"$addFields": {"score": {"$meta": "searchScore"}}},
-            {"$sort": {"score": -1}},
-            {"$limit": 1},  # only top product
-            {"$project": {"name": 1, "priceWithoutDecimal": 1, "product_url": 1, "score": 1}}
+            }
         ]
 
         results = list(collection.aggregate(pipeline))
         top_results[name] = results[0] if results else None
 
+    print("You have your top product results:")
+    # breakpoint()
     return top_results
 
 def display_shopping_list(recipe_response, collection):
@@ -223,3 +210,13 @@ def reset_user_state(chat_id: str, users_collection) -> dict:
     )
     logger.info(f"Reset state for user {chat_id}")
     return {"state": "start", "last_updated": None}
+
+
+# --- OpenAI Embedding Helper ---
+EMBED_MODEL = "text-embedding-3-small"
+def generate_embeddings_batch(open_ai_client, texts: list[str]):
+    response = open_ai_client.embeddings.create(
+        model="text-embedding-3-small", 
+        input=texts
+    )
+    return [item.embedding for item in response.data]
