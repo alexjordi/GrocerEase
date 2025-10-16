@@ -1,5 +1,6 @@
 import requests
 import os
+from datetime import datetime
 import logging
 from pydantic import BaseModel, ConfigDict
 import json
@@ -12,7 +13,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-
+### Connections ###
 def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
     TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
     API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
@@ -33,6 +34,40 @@ def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
     except requests.RequestException as e:
         logger.error(f"Failed to send message to {chat_id}: {e}")
         return None
+
+def send_order_webhook(chat_id: str, enriched_response: dict):
+    """Send order webhook to external service"""
+    webhook_url = os.getenv("ORDER_WEBHOOK_URL")  # Set this in your environment variables
+    
+    if not webhook_url:
+        logger.error("ORDER_WEBHOOK_URL not configured")
+        raise ValueError("Webhook URL not configured")
+    
+    payload = {
+        "chat_id": chat_id,
+        "enriched_response": enriched_response,
+        "status": "awaiting_order_confirmation",
+        "timestamp": datetime.utcnow().isoformat()
+    }
+    
+    try:
+        response = requests.post(
+            webhook_url,
+            json=payload,
+            headers={"Content-Type": "application/json"},
+            timeout=10
+        )
+        response.raise_for_status()
+        logger.info(f"Order webhook sent successfully for chat_id {chat_id}")
+    except requests.exceptions.RequestException as e:
+        logger.error(f"Failed to send order webhook for chat_id {chat_id}: {e}")
+        raise
+             
+    except Exception as e:
+        logger.error(f"Unhandled error processing update: {e}")
+        return {"ok": False, "error": str(e)}
+
+    return {"ok": True}
 
 def get_recipe(recipe_input):
     class Ingredient(BaseModel):
@@ -66,6 +101,7 @@ def get_recipe(recipe_input):
     All measurements should be in metric and you should use shorthand units.
     You must make sure to include allergens in the recipe.
     You must use South African names and spelling for ingredients and cooking terms.
+    You must not at descriptions to the ingredient names, "Onion" instead of "Onion (finely chopped)"
 
     Each ingredient should include a category from one of the following: {categories_str}
     """
@@ -85,9 +121,9 @@ def get_recipe(recipe_input):
 
     return json.loads(response.output_text)
 
-def find_checkers_top_product(ingredients, collection):
+def find_checkers_top_product(recipe_response, collection):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
-
+    ingredients = recipe_response['ingredients']
     names = [ing['name'] for ing in ingredients]
     embedding_texts = [f"Ingredient: {ing['name']} (category: {ing['category']})" for ing in ingredients]
     # batch embeddings
@@ -117,25 +153,22 @@ def find_checkers_top_product(ingredients, collection):
         results = list(collection.aggregate(pipeline))
         top_results[name] = results
 
-    # breakpoint()
-    return top_results
+    # choose best option per ingredient - for now just take the first product in the list
+    for name, result_list in top_results.items():
+        top_results[name] = result_list[0]
+    # Rory can play here
+    
+    for ingredient in recipe_response['ingredients']:
+        name = ingredient['name']
+        ingredient['id'] = top_results[name]['id']
+        ingredient['product_url'] = top_results[name]['product_url']    
+        ingredient['priceWithoutDecimal'] = top_results[name]['priceWithoutDecimal']
+        ingredient['product_name'] = top_results[name]['name']
+        
+    return recipe_response
 
-def display_shopping_list(recipe_response, collection):
+def build_shopping_list(recipe_response):
 
-    # Get top product from Checkers DB
-    checkers_results = find_checkers_top_product(recipe_response['ingredients'], collection)
-     # checkers_results will instead return multiple products per ingredient, and we can choose the best one based on price/brand/other criteria
-    # 
-    # {
-    # "Beef mince": [ {...}, {...}, {...}, {...}, {...} ],
-    # "ground beef": [ {...}, {...}, {...}, {...}, {...} ],
-    # "Chicken Breast": [ {...}, ... ],
-    # ...
-    # }
-    # Rory's function to choose the right product from the database, ideally done as a batch job for time efficiency
-
-    # ingredients = select_best_products(checkers_results)
-   
     # Build message string
     title = recipe_response['name']
     ready_in = recipe_response['readyIn']
@@ -151,22 +184,16 @@ def display_shopping_list(recipe_response, collection):
             amount = int(amount)
 
         shopping_list += f"• {amount} {unit} {name}\n"
+        product_url = item['product_url']
+        product_name = item['product_name']
+        price = item['priceWithoutDecimal']
+        try:
+            price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
+        except (ValueError, TypeError):
+            price = 'N/A'
 
-        top_product = checkers_results.get(name) #Update this to use the best product selection logic
-        top_product = top_product[0] # for now just take the first product in the list
-        if top_product:
-            # Telegram/Discord clickable link
-            product_url = top_product.get('product_url', 'No URL')
-            product_name = top_product.get('name', 'Unknown')
-            price = top_product.get('priceWithoutDecimal')
-            if price is not None:
-                try:
-                    price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
-                except (ValueError, TypeError):
-                    price = 'N/A'
-            else:
-                price = 'N/A'
-            shopping_list += f"    - [{product_name}]({product_url}) | {price}\n"
+        # Telegram clickable link
+        shopping_list += f"    - [{product_name}]({product_url}) | {price}\n"
 
     return shopping_list
 
