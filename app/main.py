@@ -5,7 +5,8 @@ import os
 import json
 import logging
 from datetime import datetime, timedelta
-from .functions.functions import get_recipe, display_shopping_list, send_message, get_user_state, update_user_state, reset_user_state
+from .functions.functions import get_recipe, display_shopping_list, send_message
+from .functions.mongo import *
 
 # --- Logging setup ---
 logging.basicConfig(
@@ -37,6 +38,7 @@ db_users = client.get_database("Users")
 users_collection = db_users.get_collection("userStates")
 db_products = client.get_database("ProductData") 
 products_collection = db_products.get_collection("Products")
+recipes_collection = db_users.get_collection("Recipes")
 
 # --- Webhook endpoint ---
 @app.post("/message")
@@ -97,16 +99,61 @@ async def telegram_webhook(req: Request):
                 try:
                     send_message(chat_id, f"🔍 Searching for '{meal}'...")
                     recipe_response = get_recipe(meal)
-                    # breakpoint()
+                    
+                    # Save recipe to MongoDB
+                    save_recipe(chat_id, recipe_response, recipes_collection)
+                    
                     # Rory's function to choose the right product from the database, ideally done as a batch job for time
                     message = display_shopping_list(recipe_response, products_collection)
-                    # breakpoint()
                     send_message(chat_id, message)
+                    
+                    # Ask if they want the recipe steps
+                    send_message(
+                        chat_id,
+                        "Would you like the recipe instructions? 📝",
+                        reply_markup={
+                            "keyboard": [["✅ Yes, send recipe"], ["❌ No thanks"], ["🔄 Restart"]],
+                            "one_time_keyboard": True,
+                            "resize_keyboard": True,
+                        },
+                    )
+                    update_user_state(chat_id, "offer_recipe", users_collection)
+                    
                 except Exception as e:
                     logger.error(f"Error fetching recipe/ingredients for '{meal}': {e}")
                     send_message(chat_id, "Oops! Something went wrong while fetching your recipe. Please try again later.")
-                reset_user_state(chat_id, users_collection)
+                    reset_user_state(chat_id, users_collection)
 
+            elif state == "offer_recipe":
+                if "Yes" in text or "✅" in text:
+                    try:
+                        # Retrieve recipe from MongoDB
+                        recipe_data = get_recipe_from_db(chat_id, recipes_collection)
+                        
+                        if recipe_data and "instructions" in recipe_data:
+                            instructions = recipe_data["instructions"]
+                            
+                            # Format the instructions
+                            recipe_message = "📝 *Recipe Instructions:*\n\n"
+                            for i, step in enumerate(instructions, 1):
+                                recipe_message += f"{i}. {step}\n\n"
+                            
+                            send_message(chat_id, recipe_message)
+                            send_message(chat_id, "Enjoy your cooking! 👨‍🍳")
+                        else:
+                            send_message(chat_id, "Sorry, I couldn't find the recipe instructions.")
+                    except Exception as e:
+                        logger.error(f"Error retrieving recipe for chat_id {chat_id}: {e}")
+                        send_message(chat_id, "Oops! Something went wrong retrieving the recipe.")
+                    
+                    reset_user_state(chat_id, users_collection)
+
+                elif "No" in text or "❌" in text:
+                    send_message(chat_id, "No problem! Feel free to start again anytime. 👍")
+                    reset_user_state(chat_id, users_collection)
+                else:
+                    send_message(chat_id, "Please choose one of the options 👇")
+                
     except Exception as e:
         logger.error(f"Unhandled error processing update: {e}")
         return {"ok": False, "error": str(e)}

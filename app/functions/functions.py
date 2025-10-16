@@ -1,8 +1,5 @@
 import requests
-from pymongo import MongoClient
-from pymongo.server_api import ServerApi
 import os
-from datetime import datetime, timedelta
 import logging
 from pydantic import BaseModel, ConfigDict
 import json
@@ -14,9 +11,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s"
 )
 logger = logging.getLogger(__name__)
-
-# Constants
-STATE_TIMEOUT = timedelta(minutes=5)
 
 
 def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
@@ -175,58 +169,6 @@ def display_shopping_list(recipe_response, collection):
             shopping_list += f"    - [{product_name}]({product_url}) | {price}\n"
 
     return shopping_list
-
-
-# --- MongoDB Helpers ---
-def get_user_state(chat_id: str, users_collection) -> dict:
-    """Get user state from MongoDB"""
-    user = users_collection.find_one({"chat_id": chat_id})
-    
-    if user:
-        last_updated = user.get("last_updated")
-        if last_updated:
-            # Check if user has been inactive
-            if datetime.utcnow() - last_updated > STATE_TIMEOUT:
-                logger.info(f"Resetting state for user {chat_id} due to inactivity")
-                return reset_user_state(chat_id, users_collection)
-        return {
-            "state": user.get("state", "start"),
-            "last_updated": last_updated
-        }
-    else:
-        # New user - create initial state
-        return reset_user_state(chat_id, users_collection)
-    
-def update_user_state(chat_id: str, state: str, users_collection):
-    """Update user state in MongoDB"""
-    users_collection.update_one(
-        {"chat_id": chat_id},
-        {
-            "$set": {
-                "chat_id": chat_id,
-                "state": state,
-                "last_updated": datetime.utcnow()
-            }
-        },
-        upsert=True
-    )
-    logger.info(f"Updated state for user {chat_id} to '{state}'")
-
-def reset_user_state(chat_id: str, users_collection) -> dict:
-    """Reset user state to start"""
-    users_collection.update_one(
-        {"chat_id": chat_id},
-        {
-            "$set": {
-                "chat_id": chat_id,
-                "state": "start",
-                "last_updated": datetime.utcnow()
-            }
-        },
-        upsert=True
-    )
-    logger.info(f"Reset state for user {chat_id}")
-    return {"state": "start", "last_updated": None}
 
 
 # --- OpenAI Embedding Helper ---
