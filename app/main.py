@@ -98,6 +98,7 @@ async def telegram_webhook(req: Request):
                     send_message(chat_id, f"🔍 Searching for '{meal}'...")
                     recipe_response = get_recipe(meal)
                     # breakpoint()
+                    # Rory's function to choose the right product from the database, ideally done as a batch job for time
                     message = display_shopping_list(recipe_response, products_collection)
                     # breakpoint()
                     send_message(chat_id, message)

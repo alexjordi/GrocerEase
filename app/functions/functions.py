@@ -103,21 +103,26 @@ def find_checkers_top_product(ingredients, collection):
     top_results = {}
     for name, embedding in zip(names, embeddings):
         pipeline = [
-            {
-                "$vectorSearch": {
-                    "queryVector": embedding,
-                    "path": "embedding",
-                    "numCandidates": 100,
-                    "limit": 1,
-                    "index": "vector_index"
-                }
+        {
+            "$vectorSearch": {
+                "queryVector": embedding,
+                "path": "embedding",
+                "numCandidates": 100,
+                "limit": 3,
+                "index": "vector_index"
             }
-        ]
+        },
+        {
+            "$project": {"embedding": 0,
+                            "openai_error": 0,
+                            "score": {"$meta": "vectorSearchScore"}
+                            }
+            }
+    ]
 
         results = list(collection.aggregate(pipeline))
-        top_results[name] = results[0] if results else None
+        top_results[name] = results
 
-    print("You have your top product results:")
     # breakpoint()
     return top_results
 
@@ -125,7 +130,18 @@ def display_shopping_list(recipe_response, collection):
 
     # Get top product from Checkers DB
     checkers_results = find_checkers_top_product(recipe_response['ingredients'], collection)
+     # checkers_results will instead return multiple products per ingredient, and we can choose the best one based on price/brand/other criteria
+    # 
+    # {
+    # "Beef mince": [ {...}, {...}, {...}, {...}, {...} ],
+    # "ground beef": [ {...}, {...}, {...}, {...}, {...} ],
+    # "Chicken Breast": [ {...}, ... ],
+    # ...
+    # }
+    # Rory's function to choose the right product from the database, ideally done as a batch job for time efficiency
 
+    # ingredients = select_best_products(checkers_results)
+   
     # Build message string
     title = recipe_response['name']
     ready_in = recipe_response['readyIn']
@@ -133,7 +149,7 @@ def display_shopping_list(recipe_response, collection):
 
     shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes | 🍴 Servings: {servings}\n\n🛒 *Ingredients & Top Products:*\n"
 
-    for item in recipe_response['ingredients']:
+    for item in recipe_response['ingredients']: 
         name = item['name']
         amount = item['amount']
         unit = item['unit']
@@ -142,7 +158,8 @@ def display_shopping_list(recipe_response, collection):
 
         shopping_list += f"• {amount} {unit} {name}\n"
 
-        top_product = checkers_results.get(name)
+        top_product = checkers_results.get(name) #Update this to use the best product selection logic
+        top_product = top_product[0] # for now just take the first product in the list
         if top_product:
             # Telegram/Discord clickable link
             product_url = top_product.get('product_url', 'No URL')
