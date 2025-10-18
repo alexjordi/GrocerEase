@@ -83,7 +83,7 @@ async def telegram_webhook(req: Request):
             chat_id,
             "Starting fresh! 🔄\n\nHey 👋 What do you want to do today?",
             reply_markup={
-                "keyboard": [["🛒 Create Meal"], ["📂 View lists"], ["🔄 Restart"]],
+                "keyboard": [["🛒 Create Meal"]],
                 "one_time_keyboard": False,
                 "resize_keyboard": True,
             },
@@ -97,7 +97,7 @@ async def telegram_webhook(req: Request):
             chat_id,
             "Hey 👋 What do you want to do today?",
             reply_markup={
-                "keyboard": [["🛒 Create Meal"], ["📂 View lists"], ["🔄 Restart"]],
+                "keyboard": [["🛒 Create Meal"], ["🔄 Restart"]],
                 "one_time_keyboard": False,
                 "resize_keyboard": True,
             },
@@ -106,12 +106,19 @@ async def telegram_webhook(req: Request):
 
     elif state == "choose_option":
         if "Create" in text or "🛒" in text:
-            send_message(chat_id, "Great! 🍳 What meal do you have in mind? Eg. Spaghetti Bolognese.")
+            send_message(chat_id, 
+                         "Great! 🍳 What meal do you have in mind? Eg. Spaghetti Bolognese.",
+                         reply_markup={"remove_keyboard": True}
+                         )
             update_user_state(chat_id, "waiting_for_meal", users_collection)
-        elif "View" in text or "📂" in text:
-            send_message(chat_id, "📂 Feature coming soon!")
         else:
-            send_message(chat_id, "Please choose one of the options 👇")
+            send_message(chat_id, 
+                         "Please choose one of the options 👇",
+                         reply_markup={
+                         "keyboard": [["🛒 Create Meal"], ["🔄 Restart"]],
+                         "one_time_keyboard": False,
+                         "resize_keyboard": True,
+            })
 
     elif state == "waiting_for_meal":
         meal = text
@@ -132,7 +139,7 @@ async def telegram_webhook(req: Request):
                 chat_id,
                 "Would you like the recipe instructions? 📝",
                 reply_markup={
-                    "keyboard": [["✅ Yes, send recipe"], ["🛍️ Order"], ["❌ No thanks"], ["🔄 Restart"]],
+                    "keyboard": [["✅ Yes, send recipe"], ["🛍️ Order"], ["❌ No thanks"]],
                     "one_time_keyboard": True,
                     "resize_keyboard": True,
                 },
@@ -151,7 +158,13 @@ async def telegram_webhook(req: Request):
                     recipe_message = "📝 *Recipe Instructions:*\n\n"
                     recipe_message += "\n\n".join(f"{i+1}. {step}" for i, step in enumerate(instructions))
                     send_message(chat_id, recipe_message)
-                    send_message(chat_id, "Enjoy your cooking! 👨‍🍳")
+                    send_message(chat_id, 
+                                 "Enjoy your cooking! 👨‍🍳 Add these items to your cart?",
+                                  reply_markup={
+                                      "keyboard": [["🛍️ Order"], ["❌ No thanks"]],
+                                      "one_time_keyboard": True,
+                                      "resize_keyboard": True}
+                                )
                 else:
                     send_message(chat_id, "Sorry, I couldn't find the recipe instructions.")
             except Exception as e:
