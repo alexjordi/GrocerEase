@@ -60,7 +60,7 @@ def handle_error(chat_id: str, message: str, exc: Exception = None, reset: bool 
 
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "x")
 
-@app.get("/message")
+@app.get("/")
 async def verify_webhook(request: Request):
     mode = request.query_params.get("hub.mode")
     token = request.query_params.get("hub.verify_token")
@@ -216,7 +216,7 @@ async def whatsapp_webhook(req: Request):
 
 
 # --- Health check endpoint ---
-@app.get("/")
+@app.get("/status")
 async def root():
     return {"status": "Bot is running", "timestamp": datetime.utcnow().isoformat()}
 
