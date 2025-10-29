@@ -57,6 +57,24 @@ def handle_error(chat_id: str, message: str, exc: Exception = None, reset: bool 
         reset_user_state(chat_id, users_collection)
 
 
+from fastapi.responses import PlainTextResponse
+
+VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "x")
+
+@app.get("/message")
+async def verify_webhook(request: Request):
+    mode = request.query_params.get("hub.mode")
+    token = request.query_params.get("hub.verify_token")
+    challenge = request.query_params.get("hub.challenge")
+
+    if mode == "subscribe" and token == VERIFY_TOKEN:
+        print("✅ Webhook verified successfully!")
+        return PlainTextResponse(content=challenge, status_code=200)
+    else:
+        print("❌ Verification failed.")
+        return PlainTextResponse(content="Verification failed", status_code=403)
+
+
 # --- Webhook endpoint ---
 @app.post("/message")
 async def whatsapp_webhook(req: Request):
