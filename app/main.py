@@ -25,7 +25,7 @@ if os.getenv("RENDER") is None:
     from dotenv import load_dotenv
     load_dotenv()
 
-REQUIRED_ENV_VARS = ["SPOONACULAR_KEY", "TELEGRAM_TOKEN", "GEMINI_API_KEY", "SHORT_IO_KEY", "uri"]
+REQUIRED_ENV_VARS = ["WHATSAPP_TOKEN", "ORDER_WEBHOOK_URL", "WHATSAPP_PHONE_NUMBER_ID", "uri"]
 missing_vars = [var for var in REQUIRED_ENV_VARS if not os.getenv(var)]
 if missing_vars:
     error_msg = f"Missing required environment variables: {', '.join(missing_vars)}"
@@ -59,34 +59,54 @@ def handle_error(chat_id: str, message: str, exc: Exception = None, reset: bool 
 
 # --- Webhook endpoint ---
 @app.post("/message")
-async def telegram_webhook(req: Request):
+async def whatsapp_webhook(req: Request):
     try:
         update = await req.json()
-    except json.JSONDecodeError:
-        logger.error("Invalid JSON received in webhook")
-        return {"ok": False, "error": "Invalid JSON"}
+        value = update["entry"][0]["changes"][0]["value"]
+    except Exception as e:
+        logger.error(f"Invalid WhatsApp payload: {e}")
+        return {"ok": False}
 
-    if "message" not in update:
-        return {"ok": True}  # ignore updates without message
+    if "messages" not in value:
+        return {"ok": True}
 
-    chat_id = str(update["message"]["chat"]["id"])
-    text = update["message"].get("text", "").strip()
+    message = value["messages"][0]
+    chat_id = message["from"]
 
-    # Get user state
+    # Detect message type (text or button reply)
+    msg_type = message.get("type")
+    text = ""
+
+    if msg_type == "text":
+        text = message["text"]["body"].strip()
+    elif msg_type == "interactive":
+        interactive = message["interactive"]
+        if interactive["type"] == "button_reply":
+            text = interactive["button_reply"]["title"]
+            reply_id = interactive["button_reply"]["id"]
+            logger.info(f"Button pressed: {reply_id} ({text})")
+        elif interactive["type"] == "list_reply":
+            text = interactive["list_reply"]["title"]
+            reply_id = interactive["list_reply"]["id"]
+            logger.info(f"List item selected: {reply_id} ({text})")
+    else:
+        logger.warning(f"Unhandled message type: {msg_type}")
+        return {"ok": True}
+
+    logger.info(f"Received from {chat_id}: {text}")
+
+    # --- Continue with your state machine logic ---
     user_info = get_user_state(chat_id, users_collection)
     state = user_info.get("state", "start")
 
-    # Restart command (works from any state)
-    if text.lower() in ["/restart", "/start", "restart", "🔄 restart"]:
+    if text.lower() in ["/start", "restart", "🔄 restart"]:
         reset_user_state(chat_id, users_collection)
         send_message(
             chat_id,
             "Starting fresh! 🔄\n\nHey 👋 What do you want to do today?",
-            reply_markup={
-                "keyboard": [["🛒 Create Meal"]],
-                "one_time_keyboard": False,
-                "resize_keyboard": True,
-            },
+            buttons=[
+                {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}}
+            ]
         )
         update_user_state(chat_id, "choose_option", users_collection)
         return {"ok": True}
@@ -96,108 +116,86 @@ async def telegram_webhook(req: Request):
         send_message(
             chat_id,
             "Hey 👋 What do you want to do today?",
-            reply_markup={
-                "keyboard": [["🛒 Create Meal"], ["🔄 Restart"]],
-                "one_time_keyboard": False,
-                "resize_keyboard": True,
-            },
+            buttons=[
+                {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}},
+                {"type": "reply", "reply": {"id": "restart", "title": "🔄 Restart"}}
+            ]
         )
         update_user_state(chat_id, "choose_option", users_collection)
 
     elif state == "choose_option":
-        if "Create" in text or "🛒" in text:
-            send_message(chat_id, 
-                         "Great! 🍳 What meal do you have in mind? Eg. Spaghetti Bolognese.",
-                         reply_markup={"remove_keyboard": True}
-                         )
+        if "create" in text.lower() or "🛒" in text:
+            send_message(chat_id, "Great! 🍳 What meal do you have in mind?")
             update_user_state(chat_id, "waiting_for_meal", users_collection)
         else:
-            send_message(chat_id, 
-                         "Please choose one of the options 👇",
-                         reply_markup={
-                         "keyboard": [["🛒 Create Meal"], ["🔄 Restart"]],
-                         "one_time_keyboard": False,
-                         "resize_keyboard": True,
-            })
+            send_message(
+                chat_id,
+                "Please choose one of the options 👇",
+                buttons=[
+                    {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}},
+                    {"type": "reply", "reply": {"id": "restart", "title": "🔄 Restart"}}
+                ]
+            )
 
     elif state == "waiting_for_meal":
         meal = text
         try:
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
             recipe_response = get_recipe(meal)
-
-            # Enrich with product data
-            enriched_recipe = find_checkers_top_product(recipe_response, products_collection)
-            message = build_shopping_list(enriched_recipe)
-
-            # Save recipe
+            enriched = find_checkers_top_product(recipe_response, products_collection)
+            message = build_shopping_list(enriched)
             save_recipe(chat_id, recipe_response, recipes_collection)
 
-            # Send list + ask if they want instructions
             send_message(chat_id, message)
             send_message(
                 chat_id,
                 "Would you like the recipe instructions? 📝",
-                reply_markup={
-                    "keyboard": [["✅ Yes, send recipe"], ["🛍️ Order"], ["❌ No thanks"]],
-                    "one_time_keyboard": True,
-                    "resize_keyboard": True,
-                },
+                buttons=[
+                    {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                    {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                    {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                ]
             )
             update_user_state(chat_id, "offer_recipe", users_collection)
-
         except Exception as e:
-            handle_error(chat_id, f"Error fetching recipe for '{meal}'", e)
+            send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
+            logger.error(e)
 
     elif state == "offer_recipe":
         if "recipe" in text.lower() or "✅" in text:
-            try:
-                recipe_data = get_recipe_from_db(chat_id, recipes_collection)
-                if recipe_data and "instructions" in recipe_data:
-                    instructions = recipe_data["instructions"]
-                    recipe_message = "📝 *Recipe Instructions:*\n\n"
-                    recipe_message += "\n\n".join(f"{i+1}. {step}" for i, step in enumerate(instructions))
-                    send_message(chat_id, recipe_message)
-                    send_message(chat_id, 
-                                 "Enjoy your cooking! 👨‍🍳 Add these items to your cart?",
-                                  reply_markup={
-                                      "keyboard": [["🛍️ Order"], ["❌ No thanks"]],
-                                      "one_time_keyboard": True,
-                                      "resize_keyboard": True}
-                                )
-                else:
-                    send_message(chat_id, "Sorry, I couldn't find the recipe instructions.")
-            except Exception as e:
-                handle_error(chat_id, f"Error retrieving recipe for chat_id {chat_id}", e, reset=False)
+            recipe_data = get_recipe_from_db(chat_id, recipes_collection)
+            if recipe_data and "instructions" in recipe_data:
+                steps = recipe_data["instructions"]
+                send_message(chat_id, "📝 Recipe Instructions:\n\n" + "\n\n".join(f"{i+1}. {s}" for i, s in enumerate(steps)))
+                send_message(
+                    chat_id,
+                    "Enjoy your cooking! 👨‍🍳 Add these items to your cart?",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )
+            else:
+                send_message(chat_id, "Sorry, I couldn't find the recipe instructions 😔")
 
         elif "order" in text.lower() or "🛍️" in text:
-            if chat_id == "8011429610":  # test user
-                try:
-                    recipe_data = get_recipe_from_db(chat_id, recipes_collection)
-                    if recipe_data:
-                        send_order_webhook(chat_id, recipe_data)
-                        update_user_state(chat_id, "awaiting_order_confirmation", users_collection)
-                        send_message(chat_id, "🛍️ Your order has been submitted! We'll send you a confirmation shortly.")
-                    else:
-                        send_message(chat_id, "Sorry, I couldn't find your recipe to place an order.")
-                        reset_user_state(chat_id, users_collection)
-                except Exception as e:
-                    handle_error(chat_id, f"Error placing order for {chat_id}", e)
+            recipe_data = get_recipe_from_db(chat_id, recipes_collection)
+            if recipe_data:
+                send_order_webhook(chat_id, recipe_data)
+                send_message(chat_id, "🛍️ Your order has been submitted! We'll confirm soon ✅")
             else:
-                send_message(chat_id, "🚧 Order placement is not yet available. Stay tuned!")
-                reset_user_state(chat_id, users_collection)
+                send_message(chat_id, "Couldn’t find your recipe for ordering 😕")
 
-        elif "No" in text or "❌" in text:
-            send_message(chat_id, "No problem! Feel free to start again anytime. 👍")
+        elif "no" in text.lower() or "❌" in text:
+            send_message(chat_id, "No problem! Feel free to start again anytime 👍")
             reset_user_state(chat_id, users_collection)
 
-        else:
-            send_message(chat_id, "Please choose one of the options 👇")
     else:
-        send_message(chat_id, "I'm not sure how we got here! Let's start over. 🔄")
+        send_message(chat_id, "I'm not sure how we got here! Let's start over 🔄")
         reset_user_state(chat_id, users_collection)
 
     return {"ok": True}
+
 
 
 # --- Health check endpoint ---
