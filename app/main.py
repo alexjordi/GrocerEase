@@ -13,6 +13,7 @@ from .functions.functions import (
     send_order_webhook
 )
 from .functions.mongo import *
+from fastapi.responses import PlainTextResponse
 
 # --- Logging setup ---
 logging.basicConfig(
@@ -56,8 +57,6 @@ def handle_error(chat_id: str, message: str, exc: Exception = None, reset: bool 
     if reset:
         reset_user_state(chat_id, users_collection)
 
-
-from fastapi.responses import PlainTextResponse
 
 VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "x")
 
