@@ -75,7 +75,7 @@ async def verify_webhook(request: Request):
 
 
 # --- Webhook endpoint ---
-@app.post("/message")
+@app.post("/")
 async def whatsapp_webhook(req: Request):
     try:
         update = await req.json()
