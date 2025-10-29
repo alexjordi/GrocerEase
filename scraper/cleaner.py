@@ -6,81 +6,78 @@ from pymongo.mongo_client import MongoClient
 from pymongo.server_api import ServerApi
 from pymongo import UpdateOne
 from pydantic import BaseModel, ConfigDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from tqdm import tqdm
 
 load_dotenv()
 
 # --- Configuration ---
-INPUT_FILENAME = 'checkers_products_test_sample.json'
-OUTPUT_FILENAME = 'clean_data_sample.json'
-MODEL_NAME = 'gpt-5-nano'
+INPUT_FILENAME = 'jsons/checkers_products_full.json'
+OUTPUT_FILENAME = 'jsons/clean_data.json'
+MODEL_NAME = 'gpt-4o-mini'
 EMBED_MODEL = "text-embedding-3-small"
 
-CATEGORIES = [
-    "Meat",
-    "Fresh Vegetables",
-    "Fruits",
-    "Dairy",
-    "Bakery",
-    "Frozen",
-    "Snacks",
-    "Beverages",
-    "Pantry",
-    "Condiments",
-    "Household",
-    "Personal Care",
-    "Seafood",
-    "Pet",
-    "Other"
-]
+CATEGORIES = ["Meat","Fresh Vegetables","Fruits","Dairy","Bakery",
+              "Frozen","Snacks","Beverages","Pantry","Condiments",
+              "Household","Personal Care","Seafood","Pet","Other"]
 
-KEYS_TO_KEEP = [
-    "id",
-    "name",
-    "displayName",
-    "description",
-    "shortDescription",
-    "longDescription",
-    "unitOfMeasure",
-    "priceWithoutDecimal",
-    "currency",
-    "displayCategories",
-    "articleNumber",
-    "product_url",
-    "weightOptions",
-    "isStockAvailable"
-]
+KEYS_TO_KEEP = ["id","name","displayName","description","shortDescription","longDescription",
+                "unitOfMeasure","priceWithoutDecimal","currency","displayCategories",
+                "articleNumber","product_url","weightOptions","isStockAvailable"]
 
+# --- Updated schema: added 'synonyms' #
 class Product(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    short_summary_clean: str
-    is_pork_free: bool
+    embedding_text: str
     category: str
+    synonyms: list[str]
+
 
 schema = Product.model_json_schema()
+
 
 def clean_unimportant_stuff(item):
     """Keep only important product keys."""
     return {key: item.get(key) for key in KEYS_TO_KEEP if key in item}
 
 
+def process_item(item, client):
+    """Process and enrich each product item."""
+    initial_clean_item = clean_unimportant_stuff(item)
+
+    # AI cleaning & synonym enrichment
+    openai_results = openai_clean_data(client, initial_clean_item, switch=True)
+
+    # Merge outputs
+    final_clean_item = {**initial_clean_item, **openai_results}
+
+    # Generate embedding
+    embedding_text = final_clean_item['embedding_text']
+    final_clean_item["embedding"] = generate_embedding(client, embedding_text)
+
+    return final_clean_item
+
+
 def openai_clean_data(client: OpenAI, item_data: dict, switch: bool) -> dict:
-    """Use OpenAI Responses API to clean product info and categorise."""
+    """Use OpenAI Responses API to clean product info, add synonyms, and categorise."""
     if not switch:
         return {}
 
-    item = {'name': item_data['name'], 
-            'description': item_data['description'], 
-            'old_category': item_data['displayCategories']}
-
+    item = item_data
     categories_str = ", ".join(CATEGORIES)
 
     instruction = f"""
-    You are an expert product data cleaner. Extract the following from the product info:
-    - 'short_summary_clean' (single clean sentence, HTML-free)
-    - 'is_pork_free' (true/false)
-    - 'category' (choose ONLY one from this fixed list: {categories_str})
-
-    Respond ONLY with a valid JSON object.
+    You are an expert in retail product data enrichment.
+    Your job is to produce structured, high-quality product text for use in text embedding and semantic search.
+    The embeddings will be used to match recipe ingredients to supermarket products.
+    
+    For each product input, generate:
+    - 'embedding_text': a single, descriptive sentence combining product name, brand, category, synonyms, and relevant use cases.
+      The goal is to make this text maximally informative for vector similarity (e.g. “Beef mince, also known as ground beef or minced beef, used in dishes like bolognese or tacos.”)
+    - 'synonyms': a list of 3-7 common alternate names or equivalent search terms for the product (e.g. ["minced beef", "ground beef", "beef mince", "beef mince 500g"]).
+    - 'category': choose ONLY one category from this fixed list: {categories_str}
+    
+    Respond ONLY with a valid JSON object matching this schema.
     """
 
     try:
@@ -88,18 +85,26 @@ def openai_clean_data(client: OpenAI, item_data: dict, switch: bool) -> dict:
             model=MODEL_NAME,
             instructions=instruction,
             input=json.dumps(item),
-            text={"format": {"type": "json_schema",
-                  "name": "Product",
-                  "strict": True,
-                  "schema": schema}
+            text={
+                "format": {
+                    "type": "json_schema",
+                    "name": "Product",
+                    "strict": True,
+                    "schema": schema
+                }
             }
-            )
+        )
 
         return json.loads(response.output_text)
 
     except Exception as e:
         print(f"⚠️ OpenAI API Error for item {item_data.get('id', 'N/A')}: {e}")
-        return {"openai_error": str(e)}
+        return {
+            "openai_error": str(e),
+            "embedding_text": f"{item.get('name', '')} | {item.get('description', '')}",
+            "category": "Other",
+            "synonyms": []
+        }
 
 
 def generate_embedding(client: OpenAI, text: str):
@@ -124,66 +129,44 @@ def process_product_data():
         data = [data]
     print(f"✅ Loaded {len(data)} items.")
 
-    # Init OpenAI client
-    try:
-        client = OpenAI()
-    except Exception as e:
-        print(f"❌ Failed to init OpenAI client: {e}")
-        return
+    data = list({d['id']: d for d in data}.values())
+    print(f"✅ Cleaned to {len(data)} items.")
+
+    # data = data[0:100]  # limit for testing
+
+    client = OpenAI()
 
     cleaned_data = []
-
-    print(f"⏳ Processing items with OpenAI...")
-    for i, item in enumerate(data):
-        print(f"Processing item {i + 1}/{len(data)}: {item.get('name', 'N/A')}")
-        initial_clean_item = clean_unimportant_stuff(item)
-
-        # AI cleaning
-        openai_results = openai_clean_data(client, initial_clean_item, switch=True)
-
-        # Merge
-        final_clean_item = {**initial_clean_item, **openai_results}
-
-        # Generate embedding
-        embedding_text = f"Ingredient: {final_clean_item['name']} (category: {final_clean_item['category']})"
-        final_clean_item["embedding"] = generate_embedding(client, embedding_text)
-
-        cleaned_data.append(final_clean_item)
-
-    # Deduplicate by id
-    distinct = list({d['id']: d for d in cleaned_data}.values())
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        futures = [executor.submit(process_item, item, client) for item in data]
+        # tqdm progress bar for completion tracking
+        for f in tqdm(as_completed(futures), total=len(futures), desc="🧠 Cleaning & Embedding", ncols=90):
+            cleaned_data.append(f.result())
 
     print(f"\n⏳ Saving cleaned data to '{OUTPUT_FILENAME}'...")
-    try:
-        with open(OUTPUT_FILENAME, 'w') as f:
-            json.dump(distinct, f, indent=4)
-        print(f"✅ Saved {len(distinct)} items.")
-    except Exception as e:
-        print(f"❌ Error saving output: {e}")
+    with open(OUTPUT_FILENAME, 'w') as f:
+        json.dump(cleaned_data, f, indent=4)
+    print(f"✅ Saved {len(cleaned_data)} items.")
 
-    return distinct
+    return cleaned_data
 
 
 if __name__ == "__main__":
     all_products = process_product_data()
-    # Connect to MongoDB
+
     uri = os.getenv("uri")
     client = MongoClient(uri, server_api=ServerApi('1'))
 
-    try:
-        client.admin.command('ping')
-        print("✅ Connected to MongoDB!")
+    client.admin.command('ping')
+    print("✅ Connected to MongoDB!")
 
-        collection = client["ProductData"]["Products"]
+    collection = client["ProductData"]["Products"]
 
-        if all_products:
-            operations = [
-                UpdateOne({"id": product["id"]}, {"$set": product}, upsert=True)
-                for product in all_products
-            ]
-            if operations:
-                result = collection.bulk_write(operations)
-                print(f"✅ Upserted {result.upserted_count + result.modified_count} products into MongoDB")
-
-    except Exception as e:
-        print("❌ MongoDB error:", e)
+    if all_products:
+        operations = [
+            UpdateOne({"id": product["id"]}, {"$set": product}, upsert=True)
+            for product in all_products
+        ]
+        if operations:
+            result = collection.bulk_write(operations)
+            print(f"✅ Upserted {result.upserted_count + result.modified_count} products into MongoDB")

@@ -1,18 +1,41 @@
 {
-  "update_id": 8011429610,
-  "message": {
-    "message_id": 2,
-    "from": {
-      "id": 8011429610,
-      "is_bot": false,
-      "first_name": "Alex"
-    },
-    "chat": {
-      "id": 8011429610,
-      "first_name": "Alex",
-      "type": "private"
-    },
-    "date": 1700000005,
-    "text": "🛒 Create list"
-  }
+  "object": "whatsapp_business_account",
+  "entry": [
+    {
+      "id": "WHATSAPP_BUSINESS_ACCOUNT_ID",
+      "changes": [
+        {
+          "value": {
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "15551234567",
+              "phone_number_id": "123456789012345"
+            },
+            "contacts": [
+              {
+                "profile": { "name": "Alex Jordi" },
+                "wa_id": "27712296906"
+              }
+            ],
+            "messages": [
+              {
+                "from": "27712296906",
+                "id": "wamid.HBgMNTU1NTEyMzQ1NjcVAgASGBQzOTJEMEQ1OTlCQjRCMUM5OUQ4AA==",
+                "timestamp": "1730227200",
+                "type": "interactive",
+                "interactive": {
+                  "type": "button_reply",
+                  "button_reply": {
+                    "id": "create_meal",
+                    "title": "🛒 Create Meal"
+                  }
+                }
+              }
+            ]
+          },
+          "field": "messages"
+        }
+      ]
+    }
+  ]
 }

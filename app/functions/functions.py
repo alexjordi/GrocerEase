@@ -14,26 +14,41 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 ### Connections ###
-def send_message(chat_id, text, reply_markup=None, disable_web_preview=True):
-    TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
-    API_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
-    
-    data = {
-        "chat_id": chat_id, 
-        "text": text, 
-        "parse_mode": "Markdown",
-        "disable_web_page_preview": disable_web_preview
+def send_message(chat_id: str, text: str, buttons: list[dict] = None):
+    """Send message via WhatsApp Cloud API."""
+    WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
+    WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+    API_URL = f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_NUMBER_ID}/messages"
+
+    headers = {
+        "Authorization": f"Bearer {WHATSAPP_TOKEN}",
+        "Content-Type": "application/json"
     }
-    if reply_markup:
-        data["reply_markup"] = reply_markup
+
+    if buttons:
+        data = {
+            "messaging_product": "whatsapp",
+            "to": chat_id,
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "body": {"text": text},
+                "action": {"buttons": buttons}
+            }
+        }
+    else:
+        data = {
+            "messaging_product": "whatsapp",
+            "to": chat_id,
+            "type": "text",
+            "text": {"body": text}
+        }
+
     try:
-        resp = requests.post(f"{API_URL}/sendMessage", json=data)
-        resp.raise_for_status()
-        logger.info(f"Sent message to {chat_id}")
-        return resp.json()
-    except requests.RequestException as e:
-        logger.error(f"Failed to send message to {chat_id}: {e}")
-        return None
+        response = requests.post(API_URL, headers=headers, json=data)
+        logger.info(f"Sent message to {chat_id}: {response.status_code}")
+    except Exception as e:
+        logger.error(f"Error sending message to {chat_id}: {e}")
 
 def send_order_webhook(chat_id: str, enriched_response: dict):
     """Send order webhook to external service"""

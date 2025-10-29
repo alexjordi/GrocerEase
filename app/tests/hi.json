@@ -1,18 +1,39 @@
 {
-  "update_id": 8011429610,
-  "message": {
-    "message_id": 11,
-    "from": {
-      "id": 8011429610,
-      "is_bot": false,
-      "first_name": "Alex"
-    },
-    "chat": {
-      "id": 8011429610,
-      "first_name": "Alex",
-      "type": "private"
-    },
-    "date": 1700000000,
-    "text": "Hi"
-  }
+  "entry": [
+    {
+      "changes": [
+        {
+          "field": "messages",
+          "value": {
+            "contacts": [
+              {
+                "profile": {
+                  "name": "Alex Jordi"
+                },
+                "wa_id": "27712296906"
+              }
+            ],
+            "messages": [
+              {
+                "from": "27712296906",
+                "id": "wamid.HBgLMjc3MTIyOTY5MDYVAgASGCBBQzk3MkNCMDk1QTg2NUJDRjA3OTEyMUU3QkMyRjNBNgA=",
+                "text": {
+                  "body": "Hello"
+                },
+                "timestamp": "1761764917",
+                "type": "text"
+              }
+            ],
+            "messaging_product": "whatsapp",
+            "metadata": {
+              "display_phone_number": "15556341203",
+              "phone_number_id": "775370819002739"
+            }
+          }
+        }
+      ],
+      "id": "1428756602160937"
+    }
+  ],
+  "object": "whatsapp_business_account"
 }
