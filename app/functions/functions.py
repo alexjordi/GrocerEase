@@ -260,17 +260,41 @@ def find_checkers_top_product(recipe_response, collection):
         results = list(collection.aggregate(pipeline))
         top_results[name] = results
 
-    # choose best option per ingredient - for now just take the first product in the list
-    for name, result_list in top_results.items():
-        top_results[name] = result_list[0]
-    # Rory can play here
+    # Choose best option per ingredient using AI
+    selections = choose_best_pantry_check(top_results, recipe_response['name'])
     
+    # Create a lookup dictionary for easy access
+    selection_lookup = {sel['ingredient']: sel for sel in selections}
+    
+    # Update top_results with selected products and add pantry flag
+    for name, result_list in top_results.items():
+        sel = selection_lookup.get(name)
+        if sel and sel['selectedIndex'] is not None:
+            selected_product = result_list[sel['selectedIndex']]
+            selected_product['pantryItem'] = sel['pantryItem']  # Add pantry flag to product
+            top_results[name] = selected_product
+        else:
+            # No suitable match found
+            top_results[name] = None
+    
+    # Update ingredients with product information or None values
     for ingredient in recipe_response['ingredients']:
         name = ingredient['name']
-        ingredient['id'] = top_results[name]['id']
-        ingredient['product_url'] = top_results[name]['product_url']    
-        ingredient['priceWithoutDecimal'] = top_results[name]['priceWithoutDecimal']
-        ingredient['product_name'] = top_results[name]['name']
+        product = top_results.get(name)
+        
+        if product is not None:
+            ingredient['id'] = product['id']
+            ingredient['product_url'] = product['product_url']
+            ingredient['priceWithoutDecimal'] = product['priceWithoutDecimal']
+            ingredient['product_name'] = product['name']
+            ingredient['pantryItem'] = product['pantryItem']
+        else:
+            # No match found - set all to None
+            ingredient['id'] = None
+            ingredient['product_url'] = None
+            ingredient['priceWithoutDecimal'] = None
+            ingredient['product_name'] = None
+            ingredient['pantryItem'] = None
         
     return recipe_response
 
