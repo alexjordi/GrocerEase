@@ -116,7 +116,7 @@ def get_recipe(recipe_input):
     All measurements should be in metric and you should use shorthand units.
     You must make sure to include allergens in the recipe.
     You must use South African names and spelling for ingredients and cooking terms.
-    You must not at descriptions to the ingredient names, "Onion" instead of "Onion (finely chopped)"
+    You must not add descriptions to the ingredient names, "Onion" instead of "Onion (finely chopped)"
 
     Each ingredient should include a category from one of the following: {categories_str}
     """
