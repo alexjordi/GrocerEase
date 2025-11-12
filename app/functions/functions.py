@@ -136,6 +136,98 @@ def get_recipe(recipe_input):
 
     return json.loads(response.output_text)
 
+def choose_best_pantry_check(top_results: dict, dish: str) -> list[dict]:
+    """
+    Use AI to select the best matching grocery product for each ingredient and flag pantry staples.
+    
+    Args:
+        top_results (dict): Maps ingredient names to lists of product options. Each product must 
+                           have 'displayName' and 'displayCategories' keys.
+        dish (str): Name of the dish being prepared (provides context for matching).
+    
+    Returns:
+        list[dict]: Selections with keys:
+                   - ingredient (str): Ingredient name
+                   - selectedIndex (int | None): Index of selected product, or None if no match
+                   - pantryItem (bool): True if likely already available (salt, pepper, etc.)
+    
+    Raises:
+        OpenAIError: If API call fails
+        JSONDecodeError: If response cannot be parsed
+    """
+    
+    client = OpenAI()
+    
+    MODEL_NAME = "gpt-4o-mini"
+
+    class IngredientSelection(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        ingredient: str
+        selectedIndex: int | None  # None if no suitable option
+        pantryItem: bool
+
+    class BatchSelection(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        selections: list[IngredientSelection]
+
+    schema = BatchSelection.model_json_schema()
+
+    # Build a payload of all ingredients + options
+    batch_options = []
+    for ingredient, options in top_results.items():
+        relevant_keys = ['displayName', 'displayCategories']
+        cleaned_options = [{key: option[key] for key in relevant_keys} for option in options]
+        batch_options.append({
+            "ingredient": ingredient,
+            "options": cleaned_options
+        })
+
+    instruction = f"""
+    You are a professional grocery shopper helping a chef prepare {dish}. 
+    Your task is to carefully select the best grocery product for each ingredient, and add a true/false flag to each selection to indicate whether the product is a non-perishable item which is likely to already be available in a normal kitchen.
+
+    Rules:
+    1. Only choose items that are a clear semantic match to the ingredient.
+    2. Reject options that are unrelated or inappropriate (e.g., wrong cut of meat, wrong flavour, wrong category).
+    3. If no option is suitable, return null for selectedIndex.
+    4. Only flag ingredients that are very likely to be available, like: salt, pepper, water, etc.
+
+    Process:
+    - For each ingredient, look at the provided list of options.
+    - Return ONLY the index (0-based) of the selected option, and a boolean value for indicating whether an item is a pantry item. 
+    - Do not return the option itself.
+    - Follow the exact JSON schema.
+
+    Example:
+    Ingredient: Chicken Breast
+    Options: [
+      {{"displayName": "Free Range Chicken Breast 1kg", "displayCategories": ["Meat"]}},
+      {{"displayName": "Chicken Wings 1kg", "displayCategories": ["Meat"]}}
+    ]
+    Answer: {{"ingredient": "Chicken Breast", "selectedIndex": 0, "pantryItem": false}}
+
+    Now process the following ingredient-option sets.
+    """
+    
+    response = client.responses.create(
+        model=MODEL_NAME,
+        instructions=instruction,
+        input=json.dumps(batch_options),
+        text={
+            "format": {
+                "type": "json_schema",
+                "name": "BatchSelection",
+                "strict": True,
+                "schema": schema
+            }
+        }
+    )
+
+    batch_response = json.loads(response.output_text)
+    
+    # Return the selections
+    return batch_response["selections"]
+
 def find_checkers_top_product(recipe_response, collection):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
     ingredients = recipe_response['ingredients']
