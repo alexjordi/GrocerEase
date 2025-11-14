@@ -5,6 +5,7 @@ import logging
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
+import collections
 
 # --- Logging setup ---
 logging.basicConfig(
@@ -18,7 +19,7 @@ def send_message(chat_id: str, text: str, buttons: list[dict] = None):
     """Send message via WhatsApp Cloud API."""
     WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
     WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
-    API_URL = f"https://graph.facebook.com/v21.0/{WHATSAPP_PHONE_NUMBER_ID}/messages"
+    API_URL = f"https://graph.facebook.com/v24.0/{WHATSAPP_PHONE_NUMBER_ID}/messages"
 
     headers = {
         "Authorization": f"Bearer {WHATSAPP_TOKEN}",
@@ -298,6 +299,27 @@ def find_checkers_top_product(recipe_response, collection):
         
     return recipe_response
 
+def shorten_urls(links: list[str]):
+    links_payload = [{"originalURL": link} for link in links]
+
+    payload = {
+        "allowDuplicates": False,
+        "domain": "grocerease.short.gy",
+        "links": links_payload
+    }
+
+    headers = {
+        "content-type": "application/json",
+        "Authorization": os.getenv("SHORT_IO_KEY")
+    }
+
+    url = "https://api.short.io/links/bulk"
+    response = requests.post(url, json=payload, headers=headers)
+
+    if response.status_code == 200 or response.status_code == 201:
+        shortened_links = {item['originalURL']:item['shortURL'] for item in response.json()}
+        return shortened_links
+
 def build_shopping_list(recipe_response):
 
     # Build message string
@@ -305,26 +327,44 @@ def build_shopping_list(recipe_response):
     ready_in = recipe_response['readyIn']
     servings = recipe_response['servings']
 
-    shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes | 🍴 Servings: {servings}\n\n🛒 *Ingredients & Top Products:*\n"
+    shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n"
 
+    links = [item['product_url'] for item in recipe_response['ingredients']]
+    shortened_links = shorten_urls(links)
+
+    pantry_items = []
     for item in recipe_response['ingredients']: 
+        pantry = item.get('pantryItem')
+        if pantry:
+            pantry_items.append(pantry_items)
+            continue
         name = item['name']
         amount = item['amount']
         unit = item['unit']
+        
         if isinstance(amount, float) and amount.is_integer():
             amount = int(amount)
 
-        shopping_list += f"• {amount} {unit} {name}\n"
-        product_url = item['product_url']
-        product_name = item['product_name']
-        price = item['priceWithoutDecimal']
-        try:
-            price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
-        except (ValueError, TypeError):
-            price = 'N/A'
+        if item.get('id'):
+            shopping_list += f"• {amount} {unit} {name}\n"
+            product_url = shortened_links.get(item['product_url'], item['product_url'])
+            product_name = item['product_name']
+            price = item['priceWithoutDecimal']
+            
+            try:
+                price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
+            except (ValueError, TypeError):
+                price = 'N/A'
 
-        # Telegram clickable link
-        shopping_list += f"    - [{product_name}]({product_url}) | {price}\n"
+            shopping_list += f"    - {product_name} {price}\n({product_url})\n\n"
+        else:
+            shopping_list += f"• {amount} {unit} {name} (not found in store)\n\n"
+            continue
+
+    
+    shopping_list += "\n📦 *Pantry Items:*\n"
+    for pantry_item in pantry_items:
+        shopping_list += f"• {pantry_item}\n"
 
     return shopping_list
 
