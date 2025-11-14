@@ -225,12 +225,11 @@ def build_shopping_list(recipe_response):
         name = item['name']
         amount = item['amount']
         unit = item['unit']
-        was_found = item.get('was_found', True)
         
         if isinstance(amount, float) and amount.is_integer():
             amount = int(amount)
 
-        if was_found:
+        if item.get('id'):
             shopping_list += f"• {amount} {unit} {name}\n"
             product_url = shortened_links.get(item['product_url'], item['product_url'])
             product_name = item['product_name']
