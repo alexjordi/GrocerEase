@@ -319,9 +319,11 @@ def shorten_urls(links: list[str]):
     if response.status_code == 200 or response.status_code == 201:
         shortened_links = {item['originalURL']:item['shortURL'] for item in response.json()}
         return shortened_links
+    else:
+        return [{link: link for link in links}] # just return the original links if error
 
 def build_shopping_list(recipe_response):
-
+    
     # Build message string
     title = recipe_response['name']
     ready_in = recipe_response['readyIn']
@@ -333,10 +335,11 @@ def build_shopping_list(recipe_response):
     shortened_links = shorten_urls(links)
 
     pantry_items = []
-    for item in recipe_response['ingredients']: 
-        pantry = item.get('pantryItem')
+    for item in recipe_response['ingredients']:
+         
+        pantry = item['pantryItem']
         if pantry:
-            pantry_items.append(pantry_items)
+            pantry_items.append(item)
             continue
         name = item['name']
         amount = item['amount']
@@ -361,10 +364,26 @@ def build_shopping_list(recipe_response):
             shopping_list += f"• {amount} {unit} {name} (not found in store)\n\n"
             continue
 
-    
     shopping_list += "\n📦 *Pantry Items:*\n"
     for pantry_item in pantry_items:
-        shopping_list += f"• {pantry_item}\n"
+        name = pantry_item['name']
+        amount = pantry_item['amount']
+        unit = pantry_item['unit']
+        shopping_list += f"• {amount} {unit} {name}\n"
+
+        if pantry_item.get('id'):
+            product_url = shortened_links.get(pantry_item['product_url'], pantry_item['product_url'])
+            product_name = pantry_item['product_name']
+            price = pantry_item['priceWithoutDecimal']
+            
+            try:
+                price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
+            except (ValueError, TypeError):
+                price = 'N/A'
+
+            shopping_list += f"    - {product_name} {price}\n({product_url})\n\n"
+        else:
+            shopping_list += f"• {amount} {unit} {name} (not found in store)\n\n"
 
     return shopping_list
 
