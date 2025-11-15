@@ -63,7 +63,7 @@ def restart(chat_id: str, users_collection):
             "type": "list",
             "header": {
             "type": "text",
-            "text": "Hey👋 Welcome to GrocerEase, the easiest way to shop!"
+            "text": "Hey 👋 Welcome to GrocerEase, the easiest way to shop!"
             },
             "body": {
             "text": "Please select an option from the menu below 👇"
@@ -103,7 +103,7 @@ def start(chat_id: str, users_collection):
             "type": "list",
             "header": {
             "type": "text",
-            "text": "Hey👋 Welcome to GrocerEase, the easiest way to shop!"
+            "text": "Hey 👋 Welcome to GrocerEase, the easiest way to shop!"
             },
             "body": {
             "text": "Please select an option from the menu below 👇"
@@ -138,6 +138,7 @@ def start(chat_id: str, users_collection):
     return {"ok": True}
 
 def choose_option(chat_id: str, reply_id: str, users_collection):
+    logger.info(f"User {chat_id} chose option: {reply_id}")
     if reply_id == "create_meal":
         send_message(
             chat_id,
