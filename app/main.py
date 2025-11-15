@@ -143,8 +143,8 @@ async def whatsapp_webhook(req: Request):
     elif state == "choose_option":
         return choose_option(chat_id, text, users_collection)
 
-    elif state == "waiting_for_meal":
-        return handle_meal_input(chat_id, text, users_collection, products_collection, recipes_collection)
+    elif state == "waiting_for_meal" or state == "waiting_for_inspiration":
+        return handle_meal_input(chat_id, text, state, users_collection, products_collection, recipes_collection)
 
 
     elif state == "offer_recipe":

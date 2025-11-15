@@ -3,14 +3,14 @@ import os
 from datetime import datetime
 import logging
 from .mongo import *
-from .functions import get_recipe, build_shopping_list, find_checkers_top_product, send_order_webhook
+from .functions import get_recipe, build_shopping_list, find_checkers_top_product, send_order_webhook, get_inspiration
 
 # --- Logging setup ---
 logging.basicConfig(level=logging.INFO,format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
 ### Connections ###
-def send_message(chat_id: str, text: str, buttons: list[dict] = None):
+def send_message(chat_id: str, text: str, buttons: list[dict] = None, lists: dict = None):
     """Send message via WhatsApp Cloud API."""
     WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
     WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
@@ -32,6 +32,14 @@ def send_message(chat_id: str, text: str, buttons: list[dict] = None):
                 "action": {"buttons": buttons}
             }
         }
+    elif lists:
+        data = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": chat_id,
+            "type": "interactive",
+            "interactive": lists
+        }
     else:
         data = {
             "messaging_product": "whatsapp",
@@ -42,74 +50,159 @@ def send_message(chat_id: str, text: str, buttons: list[dict] = None):
 
     try:
         response = requests.post(API_URL, headers=headers, json=data)
-        logger.info(f"Sent message to {chat_id}: {response.status_code}")
+        if response.status_code == 200:
+            logger.info(f"Sent message to {chat_id}: {response.status_code}")
+        else:
+            raise Exception(f"Failed to send message: {response.status_code} - {response.text}")
     except Exception as e:
         logger.error(f"Error sending message to {chat_id}: {e}")
 
 def restart(chat_id: str, users_collection):
     reset_user_state(chat_id, users_collection)
-    send_message(
-        chat_id,
-        "Starting fresh! 🔄\n\nHey 👋 What do you want to do today?",
-        buttons=[
-            {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}}
-        ]
-    )
+    lists = {
+            "type": "list",
+            "header": {
+            "type": "text",
+            "text": "Hey👋 Welcome to GrocerEase, the easiest way to shop!"
+            },
+            "body": {
+            "text": "Please select an option from the menu below 👇"
+            },
+            "footer": {
+            "text": "Powered by GrocerEase 🚀"
+            },
+            "action": {
+            "button": "Menu",
+            "sections": [
+                {
+                "title": "Powered by GrocerEase 🚀",
+                "rows": [
+                    {
+                    "id": "create_meal",
+                    "title": "🍔 Create a Meal",
+                    "description": "Select a meal and get your shopping list."
+                    },
+                    {
+                    "id": "inspire_me",
+                    "title": "🥕 Inspire Me",
+                    "description": "List your ingredients and we'll suggest a meal."
+                    }
+                ]
+                }
+            ]
+            }
+        }
+    
+    send_message(chat_id, "", lists=lists)
     update_user_state(chat_id, "choose_option", users_collection)
     return {"ok": True}
 
 def start(chat_id: str, users_collection):
-    send_message(
-        chat_id,
-        "Hey 👋 What do you want to do today?",
-        buttons=[
-            {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}},
-            {"type": "reply", "reply": {"id": "restart", "title": "🔄 Restart"}}
-        ]
-    )
+
+    lists = {
+            "type": "list",
+            "header": {
+            "type": "text",
+            "text": "Hey👋 Welcome to GrocerEase, the easiest way to shop!"
+            },
+            "body": {
+            "text": "Please select an option from the menu below 👇"
+            },
+            "footer": {
+            "text": "Powered by GrocerEase 🚀"
+            },
+            "action": {
+            "button": "Menu",
+            "sections": [
+                {
+                "title": "Powered by GrocerEase 🚀",
+                "rows": [
+                    {
+                    "id": "create_meal",
+                    "title": "🍔 Create a Meal",
+                    "description": "Select a meal and get your shopping list."
+                    },
+                    {
+                    "id": "inspire_me",
+                    "title": "🥕 Inspire Me",
+                    "description": "List your ingredients and we'll suggest a meal."
+                    }
+                ]
+                }
+            ]
+            }
+        }
+
+    send_message(chat_id,"", lists=lists)
     update_user_state(chat_id, "choose_option", users_collection)
     return {"ok": True}
 
-def choose_option(chat_id: str, text: str, users_collection):
-    if "create" in text.lower():
+def choose_option(chat_id: str, reply_id: str, users_collection):
+    if reply_id == "create_meal":
         send_message(
             chat_id,
             "Great! What meal would you like to create? Eg. Tacos, Spaghetti Bolognese, Burgers"
         )
         update_user_state(chat_id, "waiting_for_meal", users_collection)
+    elif reply_id == "inspire_me":
+        send_message(chat_id, "Awesome! Please list the ingredients you have. Eg. Mince, Tomatoes, Rice")
+        update_user_state(chat_id, "waiting_for_inspiration", users_collection)
     else:
-        send_message(
-            chat_id,
-            "Sorry, I didn't understand that. Please choose an option.",
-            buttons=[
-                {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}},
-                {"type": "reply", "reply": {"id": "restart", "title": "🔄 Restart"}}
-            ]
-        )
+        restart(chat_id, users_collection)
+
     return {"ok": True}
 
-def handle_meal_input(chat_id: str, meal: str, users_collection, products_collection, recipes_collection):
-    try:
-        send_message(chat_id, f"🔍 Searching for '{meal}'...")
-        recipe_response = get_recipe(meal)
-        enriched = find_checkers_top_product(recipe_response, products_collection)
-        message = build_shopping_list(enriched)
-        
-        save_recipe(chat_id, recipe_response, recipes_collection)
-        send_message(chat_id, message)
-        send_message(
-            chat_id,
-            "Would you like the recipe instructions? 📝",
-            buttons=[
-                {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
-                {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
-                {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-            ]
-        )
-        update_user_state(chat_id, "offer_recipe", users_collection)
-    except Exception as e:
-        send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
-        logger.error(e)
+def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, products_collection, recipes_collection):
+    #meal is both meal name or ingredients based on the state
+    if state == 'waiting_for_inspiration':
+        try:
+            send_message(chat_id, f"🥣 Mixing up a meal...")
+            recipe_response = get_inspiration(meal)
+            enriched = find_checkers_top_product(recipe_response, products_collection)
+            message = build_shopping_list(enriched)
+            
+            save_recipe(chat_id, recipe_response, recipes_collection)
+            send_message(chat_id, message)
+            send_message(
+                chat_id,
+                "Would you like the recipe instructions? 📝",
+                buttons=[
+                    {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                    {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                    {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                ]
+            )
+            update_user_state(chat_id, "offer_recipe", users_collection)
+        except Exception as e:
+            send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
+            logger.error(e)
+
+    elif state == 'waiting_for_meal':
+        try:
+            send_message(chat_id, f"🔍 Searching for '{meal}'...")
+            recipe_response = get_recipe(meal)
+            enriched = find_checkers_top_product(recipe_response, products_collection)
+            message = build_shopping_list(enriched)
+            
+            save_recipe(chat_id, recipe_response, recipes_collection)
+            send_message(chat_id, message)
+            send_message(
+                chat_id,
+                "Would you like the recipe instructions? 📝",
+                buttons=[
+                    {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                    {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                    {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                ]
+            )
+            update_user_state(chat_id, "offer_recipe", users_collection)
+        except Exception as e:
+            send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
+            logger.error(e)
+    else:
+        send_message(chat_id, "I'm not sure how we got here! Let's start over 🔄")
+        reset_user_state(chat_id, users_collection)
+
     return {"ok": True}
 
 def offer_recipe(chat_id: str, text: str, users_collection, recipes_collection):

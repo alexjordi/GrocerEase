@@ -137,6 +137,58 @@ def get_recipe(recipe_input):
 
     return json.loads(response.output_text)
 
+def get_inspiration(recipe_input):
+    class Ingredient(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        name: str
+        amount: str
+        unit: str
+        category: str
+
+    class Recipe(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        name: str
+        readyIn: int
+        servings: int
+        ingredients: list[Ingredient]
+        instructions: list[str]
+        allergens: list[str]
+        vegan: bool
+        vegetarian: bool
+    
+    schema = Recipe.model_json_schema()
+    CATEGORIES = ["Meat","Fresh Vegetables","Fruits","Dairy","Bakery","Frozen","Snacks",
+                  "Beverages","Pantry","Condiments","Household","Personal Care","Seafood",
+                  "Pet","Other"]
+    
+    categories_str = ", ".join(CATEGORIES)
+
+
+    instruction = f""""You are a recipe bot. You will create a recipe based on the following ingredients/ingredient.
+    The recipe should include a list of ingredients and step-by-step cooking instructions. 
+    All measurements should be in metric and you should use shorthand units.
+    You must make sure to include allergens in the recipe.
+    You must use South African names and spelling for ingredients and cooking terms.
+    You must not add descriptions to the ingredient names, "Onion" instead of "Onion (finely chopped)"
+
+    Each ingredient should include a category from one of the following: {categories_str}
+    """
+
+    client = OpenAI()
+    MODEL_NAME = "gpt-4o-mini"
+    response = client.responses.create(
+        model=MODEL_NAME,
+        instructions=instruction,
+        input=recipe_input,
+        text={"format": {"type": "json_schema",
+                "name": "Recipe",
+                "strict": True,
+                "schema": schema}
+        }
+        )
+
+    return json.loads(response.output_text)
+
 def choose_best_pantry_check(top_results: dict, dish: str) -> list[dict]:
     """
     Use AI to select the best matching grocery product for each ingredient and flag pantry staples.

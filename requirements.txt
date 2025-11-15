@@ -3,6 +3,5 @@ fastapi==0.115.0
 gunicorn==23.0.0
 uvicorn[standard]
 python-dotenv
-spoonacular==3.0
 pymongo==4.15.3
 openai==2.3.0
