@@ -138,7 +138,6 @@ def start(chat_id: str, users_collection):
     return {"ok": True}
 
 def choose_option(chat_id: str, reply_id: str, users_collection):
-    logger.info(f"User {chat_id} chose option: {reply_id}")
     if reply_id == "create_meal":
         send_message(
             chat_id,

@@ -369,7 +369,7 @@ def shorten_urls(links: list[str]):
         shortened_links = {item['originalURL']:item['shortURL'] for item in response.json()}
         return shortened_links
     else:
-        return [{link: link for link in links}] # just return the original links if error
+        return {link: link for link in links} # just return the original links if error
 
 def build_shopping_list(recipe_response):
     
