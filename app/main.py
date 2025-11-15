@@ -1,19 +1,13 @@
 from fastapi import FastAPI, Request
+from fastapi.responses import PlainTextResponse
 from pymongo import MongoClient
 from pymongo.server_api import ServerApi
 import os
-import json
 import logging
 from datetime import datetime
-from .functions.functions import (
-    get_recipe,
-    build_shopping_list,
-    send_message,
-    find_checkers_top_product,
-    send_order_webhook
-)
+from .functions.functions import send_message
 from .functions.mongo import *
-from fastapi.responses import PlainTextResponse
+from .functions.messages import *
 
 # --- Logging setup ---
 logging.basicConfig(
@@ -26,7 +20,7 @@ if os.getenv("RENDER") is None:
     from dotenv import load_dotenv
     load_dotenv()
 
-REQUIRED_ENV_VARS = ["WHATSAPP_TOKEN", "ORDER_WEBHOOK_URL", "WHATSAPP_PHONE_NUMBER_ID", "uri"]
+REQUIRED_ENV_VARS = ["WHATSAPP_TOKEN", "ORDER_WEBHOOK_URL", "WHATSAPP_PHONE_NUMBER_ID", "uri", "SHORT_IO_KEY", "OPENAI_API_KEY"]
 missing_vars = [var for var in REQUIRED_ENV_VARS if not os.getenv(var)]
 if missing_vars:
     error_msg = f"Missing required environment variables: {', '.join(missing_vars)}"
@@ -66,12 +60,35 @@ async def verify_webhook(request: Request):
     token = request.query_params.get("hub.verify_token")
     challenge = request.query_params.get("hub.challenge")
 
+    # --- Verification challenge stays exactly the same ---
     if mode == "subscribe" and token == VERIFY_TOKEN:
         print("✅ Webhook verified successfully!")
         return PlainTextResponse(content=challenge, status_code=200)
-    else:
-        print("❌ Verification failed.")
-        return PlainTextResponse(content="Verification failed", status_code=403)
+
+    # --- Normal browser GET: return status message ---
+    now = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    msg = f"""
+Server online 🚀  
+Time: {now}
+
+                     `. ___
+                    __,' __`.                _..----....____
+        __...--.'``;.   ,.   ;``--..__     .'    ,-._    _.-'
+  _..-''-------'   `'   `'   `'     O ``-''._   (,;') _,'
+,'________________                          \`-._`-','
+ `._              ```````````------...___   '-.._'-:
+    ```--.._      ,.                     ````--...__\-.
+            `.--. `-`                       ____    |  |`
+              `. `.                       ,'`````.  ;  ;`
+                `._`.        __________   `.      \'__/`
+                   `-:._____/______/___/____`.     \  `
+                               |       `._    `.    \
+                               `._________`-.   `.   `.___
+                                             SSt  `------'`
+
+Have a lovely day, Overlord 😄
+"""
+    return PlainTextResponse(content=msg, status_code=200)
 
 
 # --- Webhook endpoint ---
@@ -117,95 +134,21 @@ async def whatsapp_webhook(req: Request):
     state = user_info.get("state", "start")
 
     if text.lower() in ["/start", "restart", "🔄 restart"]:
-        reset_user_state(chat_id, users_collection)
-        send_message(
-            chat_id,
-            "Starting fresh! 🔄\n\nHey 👋 What do you want to do today?",
-            buttons=[
-                {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}}
-            ]
-        )
-        update_user_state(chat_id, "choose_option", users_collection)
-        return {"ok": True}
-
+        return restart(chat_id, users_collection)
+        
     # --- State machine ---
     if state == "start":
-        send_message(
-            chat_id,
-            "Hey 👋 What do you want to do today?",
-            buttons=[
-                {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}},
-                {"type": "reply", "reply": {"id": "restart", "title": "🔄 Restart"}}
-            ]
-        )
-        update_user_state(chat_id, "choose_option", users_collection)
+        return start(chat_id, users_collection)
 
     elif state == "choose_option":
-        if "create" in text.lower() or "🛒" in text:
-            send_message(chat_id, "Great! 🍳 What meal do you have in mind?")
-            update_user_state(chat_id, "waiting_for_meal", users_collection)
-        else:
-            send_message(
-                chat_id,
-                "Please choose one of the options 👇",
-                buttons=[
-                    {"type": "reply", "reply": {"id": "create_meal", "title": "🛒 Create Meal"}},
-                    {"type": "reply", "reply": {"id": "restart", "title": "🔄 Restart"}}
-                ]
-            )
+        return choose_option(chat_id, text, users_collection)
 
-    elif state == "waiting_for_meal":
-        meal = text
-        try:
-            send_message(chat_id, f"🔍 Searching for '{meal}'...")
-            recipe_response = get_recipe(meal)
-            enriched = find_checkers_top_product(recipe_response, products_collection)
-            message = build_shopping_list(enriched)
-            save_recipe(chat_id, recipe_response, recipes_collection)
+    elif state == "waiting_for_meal" or state == "waiting_for_inspiration":
+        return handle_meal_input(chat_id, text, state, users_collection, products_collection, recipes_collection)
 
-            send_message(chat_id, message)
-            send_message(
-                chat_id,
-                "Would you like the recipe instructions? 📝",
-                buttons=[
-                    {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
-                    {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
-                    {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-                ]
-            )
-            update_user_state(chat_id, "offer_recipe", users_collection)
-        except Exception as e:
-            send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
-            logger.error(e)
 
     elif state == "offer_recipe":
-        if "recipe" in text.lower() or "✅" in text:
-            recipe_data = get_recipe_from_db(chat_id, recipes_collection)
-            if recipe_data and "instructions" in recipe_data:
-                steps = recipe_data["instructions"]
-                send_message(chat_id, "📝 Recipe Instructions:\n\n" + "\n\n".join(f"{i+1}. {s}" for i, s in enumerate(steps)))
-                send_message(
-                    chat_id,
-                    "Enjoy your cooking! 👨‍🍳 Add these items to your cart?",
-                    buttons=[
-                        {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
-                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-                    ]
-                )
-            else:
-                send_message(chat_id, "Sorry, I couldn't find the recipe instructions 😔")
-
-        elif "order" in text.lower() or "🛍️" in text:
-            recipe_data = get_recipe_from_db(chat_id, recipes_collection)
-            if recipe_data:
-                send_order_webhook(chat_id, recipe_data)
-                send_message(chat_id, "🛍️ Your order has been submitted! We'll confirm soon ✅")
-            else:
-                send_message(chat_id, "Couldn’t find your recipe for ordering 😕")
-
-        elif "no" in text.lower() or "❌" in text:
-            send_message(chat_id, "No problem! Feel free to start again anytime 👍")
-            reset_user_state(chat_id, users_collection)
+        return offer_recipe(chat_id, text, users_collection, recipes_collection)
 
     else:
         send_message(chat_id, "I'm not sure how we got here! Let's start over 🔄")
