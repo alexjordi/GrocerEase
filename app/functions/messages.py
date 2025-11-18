@@ -2,6 +2,7 @@ import requests
 import os
 from datetime import datetime
 import logging
+import uuid
 from .mongo import *
 from .functions import get_recipe, build_shopping_list, find_checkers_top_product, send_order_webhook, get_inspiration
 
@@ -10,7 +11,7 @@ logging.basicConfig(level=logging.INFO,format="%(asctime)s [%(levelname)s] %(mes
 logger = logging.getLogger(__name__)
 
 ### Connections ###
-def send_message(chat_id: str, text: str, buttons: list[dict] = None, lists: dict = None):
+def send_message(chat_id: str, text: str, buttons: list[dict] = None, interactive: dict = None):
     """Send message via WhatsApp Cloud API."""
     WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
     WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
@@ -32,13 +33,13 @@ def send_message(chat_id: str, text: str, buttons: list[dict] = None, lists: dic
                 "action": {"buttons": buttons}
             }
         }
-    elif lists:
+    elif interactive:
         data = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
             "to": chat_id,
             "type": "interactive",
-            "interactive": lists
+            "interactive": interactive
         }
     else:
         data = {
@@ -93,7 +94,7 @@ def restart(chat_id: str, users_collection):
             }
         }
     
-    send_message(chat_id, "", lists=lists)
+    send_message(chat_id, "", interactive=lists)
     update_user_state(chat_id, "choose_option", users_collection)
     return {"ok": True}
 
@@ -133,7 +134,7 @@ def start(chat_id: str, users_collection):
             }
         }
 
-    send_message(chat_id,"", lists=lists)
+    send_message(chat_id,"", interactive=lists)
     update_user_state(chat_id, "choose_option", users_collection)
     return {"ok": True}
 
@@ -152,16 +153,16 @@ def choose_option(chat_id: str, reply_id: str, users_collection):
 
     return {"ok": True}
 
-def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, products_collection, recipes_collection):
+def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, products_collection, recipes_collection, orders_collection):
     #meal is both meal name or ingredients based on the state
     if state == 'waiting_for_inspiration':
         try:
             send_message(chat_id, f"🥣 Mixing up a meal...")
-            recipe_response = get_inspiration(meal)
+            recipe_response = get_inspiration(meal)# Save recipe to MongoDB
+            recipe_id = save_recipe(chat_id, recipe_response, recipes_collection)
             enriched = find_checkers_top_product(recipe_response, products_collection)
+
             message = build_shopping_list(enriched)
-            
-            save_recipe(chat_id, recipe_response, recipes_collection)
             send_message(chat_id, message)
             send_message(
                 chat_id,
@@ -181,10 +182,10 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
         try:
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
             recipe_response = get_recipe(meal)
+            recipe_id = save_recipe(chat_id, recipe_response, recipes_collection)
             enriched = find_checkers_top_product(recipe_response, products_collection)
             message = build_shopping_list(enriched)
             
-            save_recipe(chat_id, recipe_response, recipes_collection)
             send_message(chat_id, message)
             send_message(
                 chat_id,
@@ -202,11 +203,26 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
     else:
         send_message(chat_id, "I'm not sure how we got here! Let's start over 🔄")
         reset_user_state(chat_id, users_collection)
+        return {"ok": False}
+
+    price = 0
+    for ingredient in enriched['ingredients']:
+        price += ingredient['priceWithoutDecimal']/100
+    order = {
+        "chat_id": chat_id,
+        "status": "suggested",
+        "amount": price,
+        "order_number": str(uuid.uuid4()),
+        "saved_at": datetime.utcnow(),
+        "recipe": recipe_id,
+        "ingredients": enriched["ingredients"]
+    }
+    save_order(chat_id, order, orders_collection)
 
     return {"ok": True}
 
-def offer_recipe(chat_id: str, text: str, users_collection, recipes_collection):
-    if "recipe" in text.lower() or "✅" in text:
+def offer_recipe(chat_id: str, reply_id: str, users_collection, recipes_collection, orders_collection):
+    if reply_id == "send_recipe":
         recipe_data = get_recipe_from_db(chat_id, recipes_collection)
         if recipe_data and "instructions" in recipe_data:
             steps = recipe_data["instructions"]
@@ -224,17 +240,42 @@ def offer_recipe(chat_id: str, text: str, users_collection, recipes_collection):
             send_message(chat_id, "Sorry, I couldn't find the recipe instructions 😔")
             return {"ok": True}
 
-    elif "order" in text.lower() or "🛍️" in text:
-        recipe_data = get_recipe_from_db(chat_id, recipes_collection)
-        if recipe_data:
-            send_order_webhook(chat_id, recipe_data)
-            send_message(chat_id, "🛍️ Your order has been submitted! We'll confirm soon ✅")
-            return {"ok": True}
-        else:
-            send_message(chat_id, "Couldn’t find your recipe for ordering 😕")
-            return {"ok": True}
+    elif reply_id == "order":
+        order_number = get_order_from_db(chat_id, orders_collection)
+        update_order_status(order_number, "pending", orders_collection)
 
-    elif "no" in text.lower() or "❌" in text:
+        location_request =  {
+            "type": "location_request_message",
+            "body": {
+            "text": "Let's start by getting your location 📍"
+            },
+            "action": {
+            "name": "send_location"
+            }
+        }
+        
+        send_message(chat_id, "", interactive=location_request)
+        update_user_state(chat_id, "location_requested", users_collection)
+        return {"ok": True}
+
+    elif reply_id == "no_thanks":
         send_message(chat_id, "No problem! Feel free to start again anytime 👍")
         reset_user_state(chat_id, users_collection)
         return {"ok": True}
+    
+def get_location(chat_id: str, location_payload, users_collection, orders_collection):
+
+    name = location_payload['name']
+    latitude = location_payload['latitude']
+    lng = location_payload['longitude']
+    address = location_payload['address']
+
+    send_message(chat_id, f"Delivery address set to {address}📍")
+    send_message(chat_id, f"Mock payment processing complete....")
+    order_number = get_order_from_db(chat_id, orders_collection)
+    update_order_status(order_number, "confirmed", orders_collection)
+    send_message(chat_id, f"✅ Your order is confirmed and will be delivered to {name}, {address} soon!")
+    # Here you would integrate with a payment gateway and then update the order status accordingly
+    reset_user_state(chat_id, users_collection)
+    return None
+

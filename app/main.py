@@ -39,6 +39,7 @@ users_collection = db_users.get_collection("userStates")
 db_products = client.get_database("ProductData")
 products_collection = db_products.get_collection("Products")
 recipes_collection = db_users.get_collection("Recipes")
+orders_collection = db_users.get_collection("Orders")
 
 
 # --- Helper for errors ---
@@ -123,6 +124,8 @@ async def whatsapp_webhook(req: Request):
             text = interactive["list_reply"]["title"]
             reply_id = interactive["list_reply"]["id"]
             logger.info(f"List item selected: {reply_id} ({text})")
+    elif msg_type == "location":
+        location_payload = message["location"]
     else:
         logger.warning(f"Unhandled message type: {msg_type}")
         return {"ok": True}
@@ -141,14 +144,31 @@ async def whatsapp_webhook(req: Request):
         return start(chat_id, users_collection)
 
     elif state == "choose_option":
+        if msg_type != "interactive":
+            send_message(chat_id, "Please choose an option by clicking one of the buttons below.")
+            start(chat_id, users_collection)
+            return {"ok": True}
         return choose_option(chat_id, reply_id, users_collection)
 
     elif state == "waiting_for_meal" or state == "waiting_for_inspiration":
-        return handle_meal_input(chat_id, text, state, users_collection, products_collection, recipes_collection)
+        return handle_meal_input(chat_id, text, state, users_collection, products_collection, recipes_collection, orders_collection)
 
     elif state == "offer_recipe":
-        return offer_recipe(chat_id, text, users_collection, recipes_collection)
-
+        if msg_type != "interactive":
+            send_message(chat_id, "Please choose an option by clicking one of the buttons below.")
+            start(chat_id, users_collection)
+            return {"ok": True}
+        return offer_recipe(chat_id, reply_id, users_collection, recipes_collection, orders_collection)
+    
+    elif state == "location_requested":
+        if msg_type != "location":
+            send_message(chat_id, "Please choose an option by clicking one of the buttons below.")
+            start(chat_id, users_collection)
+            return {"ok": True}
+        
+        return get_location(chat_id, location_payload, users_collection, orders_collection)
+    
+    
     else:
         send_message(chat_id, "I'm not sure how we got here! Let's start over 🔄")
         reset_user_state(chat_id, users_collection)
