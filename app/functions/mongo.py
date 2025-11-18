@@ -65,15 +65,17 @@ def reset_user_state(chat_id: str, users_collection) -> dict:
 
 
 def save_recipe(chat_id: str, recipe_response: dict, recipes_collection):
-    """Save recipe to MongoDB - inserts a new document each time to track all interactions"""
-    recipes_collection.insert_one({
+    """Save recipe to MongoDB - inserts a new document each time to track all interactions
+    and return the inserted document's ObjectId.
+    """
+    result = recipes_collection.insert_one({
         "chat_id": chat_id,
         "recipe": recipe_response,
         "saved_at": datetime.utcnow(),
         "name": recipe_response.get("name", "Unnamed Recipe")
     })
-    logger.info(f"Saved recipe for user {chat_id}")
-    return None
+    logger.info(f"Saved recipe for user {chat_id} with _id={result.inserted_id}")
+    return result.inserted_id
 
 
 def get_recipe_from_db(chat_id: str, recipes_collection):
@@ -87,3 +89,39 @@ def get_recipe_from_db(chat_id: str, recipes_collection):
         return result["recipe"]
     logger.warning(f"No recipe found for user {chat_id}")
     return None
+
+
+def save_order(chat_id: str, order: dict, orders_collection):
+    """Insert customer order into MongoDB"""
+    
+    orders_collection.insert_one(order)
+    logger.info(f"Saved order for user {chat_id}")
+    return None
+
+def get_order_from_db(chat_id: str, orders_collection):
+    """Retrieve most recent recipe from MongoDB"""
+    result = orders_collection.find_one(
+        {"chat_id": chat_id},
+        sort=[("saved_at", -1)]  # Sort by saved_at descending to get most recent
+    )
+    if result:
+        logger.info(f"Retrieved most recent order for user {chat_id}")
+        return result["order_number"]
+    
+    return None
+
+def update_order_status(order_number: str, status: str, orders_collection):
+    """Update order status in MongoDB"""
+    result = orders_collection.update_one(
+        {"order_number": order_number},
+        {
+            "$set": {
+                "status": status,
+                "last_updated": datetime.utcnow()
+            }
+        }
+    )
+    if result.matched_count:
+        logger.info(f"Updated order {order_number} to status '{status}'")
+    else:
+        logger.warning(f"No order found with order_number {order_number}")

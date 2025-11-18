@@ -5,7 +5,7 @@ import logging
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
-import collections
+import uuid
 
 # --- Logging setup ---
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -161,14 +161,21 @@ def get_inspiration(recipe_input):
     categories_str = ", ".join(CATEGORIES)
 
 
-    instruction = f""""You are a recipe bot. You will create a recipe based on the following ingredients/ingredient.
-    The recipe should include a list of ingredients and step-by-step cooking instructions. 
-    All measurements should be in metric and you should use shorthand units.
-    You must make sure to include allergens in the recipe.
-    You must use South African names and spelling for ingredients and cooking terms.
-    You must not add descriptions to the ingredient names, "Onion" instead of "Onion (finely chopped)"
+    instruction = f"""
+    You are a recipe bot. Based on the list of ingredients provided by the user, you will suggest a creative and tasty meal idea.
+    You may choose to use only some of the provided ingredients, not necessarily all of them.
+    You may also introduce additional common ingredients if needed to complete the dish.
 
-    Each ingredient should include a category from one of the following: {categories_str}
+    Once you choose the meal, produce:
+    1. A list of ingredients (metric units, shorthand, South African terminology).
+    2. Step-by-step cooking instructions.
+    3. Allergen information.
+    4. Each ingredient must include a category chosen from: {categories_str}
+
+    Rules:
+    - Do not add descriptions to ingredient names (e.g., use "Onion" not "Onion (finely chopped)").
+    - Use South African naming conventions for ingredients and cooking terms.
+    - The recipe should be realistic, practical, and flavourful.
     """
 
     client = OpenAI()
