@@ -241,17 +241,18 @@ def choose_best_pantry_check(top_results: dict, dish: str) -> list[dict]:
 
     instruction = f"""
     You are a professional grocery shopper helping a chef prepare {dish}. 
-    Your task is to carefully select the best grocery product for each ingredient, and add a true/false flag to each selection to indicate whether the product is a non-perishable item which is likely to already be available in a normal kitchen.
+    Your task is to carefully select the best grocery product for each ingredient, and add a true/false flag to each selection to indicate whether the product is in the following pantry list: 
+    [salt , pepper, canola oil, sunflower oil, olive oil, cooking oil, vinegar, flour]
 
     Rules:
     1. Only choose items that are a clear semantic match to the ingredient.
     2. Reject options that are unrelated or inappropriate (e.g., wrong cut of meat, wrong flavour, wrong category).
     3. If no option is suitable, return null for selectedIndex.
-    4. Only flag ingredients that are very likely to be available, like: salt, pepper, water, etc.
+    4. Flag ingredients that are a semantic match to an item on the pantry list provided. 
 
     Process:
     - For each ingredient, look at the provided list of options.
-    - Return ONLY the index (0-based) of the selected option, and a boolean value for indicating whether an item is a pantry item. 
+    - Return ONLY the index (0-based) of the selected option, and a boolean value for indicating whether the item is in the pantry list. 
     - Do not return the option itself.
     - Follow the exact JSON schema.
 
