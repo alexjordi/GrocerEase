@@ -136,7 +136,7 @@ async def whatsapp_webhook(req: Request):
     user_info = get_user_state(chat_id, users_collection)
     state = user_info.get("state", "start")
 
-    if text.lower() in ["/start", "restart", "🔄 restart"]:
+    if text.lower() in ["restart", "🔄 restart"]:
         return restart(chat_id, users_collection)
         
     # --- State machine ---

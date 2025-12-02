@@ -99,43 +99,7 @@ def restart(chat_id: str, users_collection):
     return {"ok": True}
 
 def start(chat_id: str, users_collection):
-
-    lists = {
-            "type": "list",
-            "header": {
-            "type": "text",
-            "text": "Hey 👋 Welcome to GrocerEase, the easiest way to shop!"
-            },
-            "body": {
-            "text": "Please select an option from the menu below 👇"
-            },
-            "footer": {
-            "text": "Powered by GrocerEase 🚀"
-            },
-            "action": {
-            "button": "Menu",
-            "sections": [
-                {
-                "title": "Powered by GrocerEase 🚀",
-                "rows": [
-                    {
-                    "id": "create_meal",
-                    "title": "🍔 Create a Meal",
-                    "description": "Select a meal and get your shopping list."
-                    },
-                    {
-                    "id": "inspire_me",
-                    "title": "🥕 Inspire Me",
-                    "description": "List your ingredients and we'll suggest a meal."
-                    }
-                ]
-                }
-            ]
-            }
-        }
-
-    send_message(chat_id,"", interactive=lists)
-    update_user_state(chat_id, "choose_option", users_collection)
+    restart(chat_id, users_collection)
     return {"ok": True}
 
 def choose_option(chat_id: str, reply_id: str, users_collection):
@@ -181,7 +145,8 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
     elif state == 'waiting_for_meal':
         try:
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
-            recipe_response = get_recipe(meal)
+            meal = meal.lower().strip()
+            recipe_response = get_recipe(recipes_collection, meal)
             recipe_id = save_recipe(chat_id, recipe_response, recipes_collection)
             enriched = find_checkers_top_product(recipe_response, products_collection)
             message = build_shopping_list(enriched)
