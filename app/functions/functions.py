@@ -5,6 +5,7 @@ import logging
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
+from mongo import check_for_cached_recipe
 import uuid
 
 # --- Logging setup ---
@@ -82,7 +83,13 @@ def send_order_webhook(chat_id: str, enriched_response: dict):
 
     return {"ok": True}
 
-def get_recipe(recipe_input):
+def get_recipe(recipes_collection, recipe_input):
+
+    # First check if we already have the recipe
+    recipe = check_for_cached_recipe(recipes_collection, recipe_input)
+    if recipe:
+        return recipe
+
     class Ingredient(BaseModel):
         model_config = ConfigDict(extra="forbid")
         name: str
@@ -309,9 +316,9 @@ def find_checkers_top_product(recipe_response, collection):
         },
         {
             "$project": {"embedding": 0,
-                            "openai_error": 0,
-                            "score": {"$meta": "vectorSearchScore"}
-                            }
+                        "openai_error": 0,
+                        "score": {"$meta": "vectorSearchScore"}
+                        }
             }
     ]
 

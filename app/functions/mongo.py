@@ -31,7 +31,8 @@ def get_user_state(chat_id: str, users_collection) -> dict:
     else:
         # New user - create initial state
         return reset_user_state(chat_id, users_collection)
-    
+
+
 def update_user_state(chat_id: str, state: str, users_collection):
     """Update user state in MongoDB"""
     users_collection.update_one(
@@ -46,6 +47,7 @@ def update_user_state(chat_id: str, state: str, users_collection):
         upsert=True
     )
     logger.info(f"Updated state for user {chat_id} to '{state}'")
+
 
 def reset_user_state(chat_id: str, users_collection) -> dict:
     """Reset user state to start"""
@@ -98,6 +100,7 @@ def save_order(chat_id: str, order: dict, orders_collection):
     logger.info(f"Saved order for user {chat_id}")
     return None
 
+
 def get_order_from_db(chat_id: str, orders_collection):
     """Retrieve most recent recipe from MongoDB"""
     result = orders_collection.find_one(
@@ -109,6 +112,7 @@ def get_order_from_db(chat_id: str, orders_collection):
         return result["order_number"]
     
     return None
+
 
 def update_order_status(order_number: str, status: str, orders_collection):
     """Update order status in MongoDB"""
@@ -125,3 +129,21 @@ def update_order_status(order_number: str, status: str, orders_collection):
         logger.info(f"Updated order {order_number} to status '{status}'")
     else:
         logger.warning(f"No order found with order_number {order_number}")
+
+
+def check_for_cached_recipe(recipes_collection, recipe_name: str):
+    result = recipes_collection.find_one(
+        {
+            "recipe.name": recipe_name
+        },
+        {
+            "recipe.chat_id": 0,
+            "recipe.saved_at": 0
+        }
+    )
+
+    if result:
+        logger.info(f"Found cached recipe for '{recipe_name}'")
+        return result["recipe"]
+    else:
+        return None
