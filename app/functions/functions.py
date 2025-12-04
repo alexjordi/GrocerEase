@@ -5,7 +5,7 @@ import logging
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
-from mongo import check_for_cached_recipe
+from .mongo import check_for_cached_recipe
 import uuid
 
 # --- Logging setup ---
