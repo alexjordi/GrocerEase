@@ -87,7 +87,6 @@ def get_recipe(recipes_collection, recipe_input):
 
     # First check if we already have the recipe
     recipe = check_for_cached_recipe(recipes_collection, recipe_input)
-    breakpoint()
     if recipe:
         return recipe
 
