@@ -147,6 +147,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
             meal = meal.lower().strip()
             recipe_response = get_recipe(recipes_collection, meal)
+            recipe_response['name'] = meal
             recipe_id = save_recipe(chat_id, recipe_response, recipes_collection)
             enriched = find_checkers_top_product(recipe_response, products_collection)
             message = build_shopping_list(enriched)
