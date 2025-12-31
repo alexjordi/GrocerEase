@@ -145,13 +145,26 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
     elif state == 'waiting_for_meal':
         try:
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
-            meal = meal.lower().strip()
+            meal = meal.title().strip()
             recipe_response = get_recipe(recipes_collection, meal)
             recipe_response['name'] = meal
             recipe_id = save_recipe(chat_id, recipe_response, recipes_collection)
             enriched = find_checkers_top_product(recipe_response, products_collection)
             message = build_shopping_list(enriched)
-            
+            price = 0
+            for ingredient in enriched['ingredients']:
+                if ingredient['priceWithoutDecimal'] is not None:
+                    price += ingredient['priceWithoutDecimal']/100
+            order = {
+                "chat_id": chat_id,
+                "status": "suggested",
+                "amount": price,
+                "order_number": str(uuid.uuid4()),
+                "saved_at": datetime.utcnow(),
+                "recipe": recipe_id,
+                "ingredients": enriched["ingredients"]
+            }
+            save_order(chat_id, order, orders_collection)
             send_message(chat_id, message)
             send_message(
                 chat_id,
@@ -171,21 +184,6 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
         reset_user_state(chat_id, users_collection)
         return {"ok": False}
 
-    price = 0
-    for ingredient in enriched['ingredients']:
-        price += ingredient['priceWithoutDecimal']/100
-    order = {
-        "chat_id": chat_id,
-        "status": "suggested",
-        "amount": price,
-        "order_number": str(uuid.uuid4()),
-        "saved_at": datetime.utcnow(),
-        "recipe": recipe_id,
-        "ingredients": enriched["ingredients"]
-    }
-    save_order(chat_id, order, orders_collection)
-
-    return {"ok": True}
 
 def offer_recipe(chat_id: str, reply_id: str, users_collection, recipes_collection, orders_collection):
     if reply_id == "send_recipe":

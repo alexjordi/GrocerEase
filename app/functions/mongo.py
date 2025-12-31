@@ -73,8 +73,7 @@ def save_recipe(chat_id: str, recipe_response: dict, recipes_collection):
     result = recipes_collection.insert_one({
         "chat_id": chat_id,
         "recipe": recipe_response,
-        "saved_at": datetime.utcnow(),
-        "name": recipe_response.get("name", "Unnamed Recipe")
+        "saved_at": datetime.utcnow()
     })
     logger.info(f"Saved recipe for user {chat_id} with _id={result.inserted_id}")
     return result.inserted_id

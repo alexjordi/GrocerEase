@@ -359,7 +359,7 @@ def find_checkers_top_product(recipe_response, collection):
             ingredient['priceWithoutDecimal'] = None
             ingredient['product_name'] = None
             ingredient['pantryItem'] = None
-        
+
     return recipe_response
 
 def shorten_urls(links: list[str]):
