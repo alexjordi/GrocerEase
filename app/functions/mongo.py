@@ -66,7 +66,7 @@ def reset_user_state(chat_id: str, users_collection) -> dict:
     return {"state": "start", "last_updated": None}
 
 
-def save_recipe(chat_id: str, recipe_response: dict, recipes_collection):
+def save_recipe(chat_id: str, recipe_response: dict, recipes_collection, source: str):
     """Save recipe to MongoDB - inserts a new document each time to track all interactions
     and return the inserted document's ObjectId.
     """
@@ -74,7 +74,8 @@ def save_recipe(chat_id: str, recipe_response: dict, recipes_collection):
         "chat_id": chat_id,
         "recipe": recipe_response,
         "saved_at": datetime.utcnow(),
-        "name": recipe_response.get("name", "Unnamed Recipe")
+        "name": recipe_response.get("name", "Unnamed Recipe"),
+        "source":source
     })
     logger.info(f"Saved recipe for user {chat_id} with _id={result.inserted_id}")
     return result.inserted_id
