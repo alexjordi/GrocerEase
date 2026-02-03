@@ -119,6 +119,7 @@ def choose_option(chat_id: str, reply_id: str, users_collection):
 
 def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, products_collection, recipes_collection, orders_collection):
     #meal is both meal name or ingredients based on the state
+    advanced_users = ["27712296906"] #define advanced users for access to order flow
     if state == 'waiting_for_inspiration':
         try:
             send_message(chat_id, f"🥣 Mixing up a meal...")
@@ -128,15 +129,25 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
 
             message = build_shopping_list(enriched)
             send_message(chat_id, message)
-            send_message(
-                chat_id,
-                "Would you like the recipe instructions? 📝",
-                buttons=[
-                    {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
-                    {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
-                    {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-                ]
-            )
+            if chat_id in advanced_users: #only offer order option for advanced users.
+                send_message(
+                    chat_id,
+                    "Would you like the recipe instructions? 📝",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                        {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )
+            else: #other users get simplified flow.
+                send_message(
+                    chat_id,
+                    "Would you like the recipe instructions? 📝",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )
             update_user_state(chat_id, "offer_recipe", users_collection)
         except Exception as e:
             send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
@@ -153,15 +164,25 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
             message = build_shopping_list(enriched)
             
             send_message(chat_id, message)
-            send_message(
-                chat_id,
-                "Would you like the recipe instructions? 📝",
-                buttons=[
-                    {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
-                    {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
-                    {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-                ]
-            )
+            if chat_id in advanced_users: #only offer order option for advanced users.
+                send_message(
+                    chat_id,
+                    "Would you like the recipe instructions? 📝",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                        {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )
+            else: #other users get simplified flow.
+                send_message(
+                    chat_id,
+                    "Would you like the recipe instructions? 📝",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )                
             update_user_state(chat_id, "offer_recipe", users_collection)
         except Exception as e:
             send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
@@ -188,19 +209,29 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
     return {"ok": True}
 
 def offer_recipe(chat_id: str, reply_id: str, users_collection, recipes_collection, orders_collection):
+    advanced_users = ["27712296906"] #define advanced users for access to order flow
     if reply_id == "send_recipe":
         recipe_data = get_recipe_from_db(chat_id, recipes_collection)
         if recipe_data and "instructions" in recipe_data:
             steps = recipe_data["instructions"]
             send_message(chat_id, "📝 Recipe Instructions:\n\n" + "\n\n".join(f"{i+1}. {s}" for i, s in enumerate(steps)))
-            send_message(
-                chat_id,
-                "Enjoy your cooking! 👨‍🍳 Add these items to your cart?",
-                buttons=[
-                    {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
-                    {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-                ]
-            )
+            if chat_id in advanced_users:
+                send_message(
+                    chat_id,
+                    "Enjoy your cooking! 👨‍🍳 Add these items to your cart?",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )
+            else: 
+                send_message(
+                    chat_id,
+                    "Enjoy your cooking! 👨‍🍳 Thanks for trying our Demo!"
+                )
+                # restart non-advanced users
+                reset_user_state(chat_id, users_collection)
+                return {"ok": True}
             return {"ok": True}
         else:
             send_message(chat_id, "Sorry, I couldn't find the recipe instructions 😔")
