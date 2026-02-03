@@ -109,7 +109,7 @@ def get_order_from_db(chat_id: str, orders_collection):
     )
     if result:
         logger.info(f"Retrieved most recent order for user {chat_id}")
-        return result["order_number"]
+        return result
     
     return None
 

@@ -207,7 +207,8 @@ def offer_recipe(chat_id: str, reply_id: str, users_collection, recipes_collecti
             return {"ok": True}
 
     elif reply_id == "order":
-        order_number = get_order_from_db(chat_id, orders_collection)
+        order = get_order_from_db(chat_id, orders_collection)
+        order_number = order["order_number"]
         update_order_status(order_number, "pending", orders_collection)
 
         location_request =  {
@@ -236,12 +237,14 @@ def get_location(chat_id: str, location_payload, users_collection, orders_collec
     lng = location_payload['longitude']
     address = location_payload['address']
 
-    send_message(chat_id, f"Delivery address set to {address}📍")
-    send_message(chat_id, f"Mock payment processing complete....")
-    order_number = get_order_from_db(chat_id, orders_collection)
-    update_order_status(order_number, "confirmed", orders_collection)
-    send_message(chat_id, f"✅ Your order is confirmed and will be delivered to {name}, {address} soon!")
+    send_message(chat_id, f"Delivery address set to {address}📍. Adding items to your cart...🛒")
+    order = get_order_from_db(chat_id, orders_collection)
+    send_order_webhook(chat_id, order['ingredients'])
     # Here you would integrate with a payment gateway and then update the order status accordingly
+    order_number = order["order_number"]
+    update_order_status(order_number, "confirmed", orders_collection)
+    send_message(chat_id, f"Mock payment processing complete....")
+    send_message(chat_id, f"✅ Your order is confirmed and will be delivered to {name}, {address} soon!")
     reset_user_state(chat_id, users_collection)
-    return None
+    return {"ok": True}
 
