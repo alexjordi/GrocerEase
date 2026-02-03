@@ -123,7 +123,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
         try:
             send_message(chat_id, f"🥣 Mixing up a meal...")
             recipe_response = get_inspiration(meal)# Save recipe to MongoDB
-            recipe_id = save_recipe(chat_id, recipe_response, recipes_collection)
+            recipe_id = save_recipe(chat_id, recipe_response, recipes_collection,state)
             enriched = find_checkers_top_product(recipe_response, products_collection)
 
             message = build_shopping_list(enriched)
@@ -148,7 +148,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
             meal = meal.lower().strip()
             recipe_response = get_recipe(recipes_collection, meal)
             recipe_response['name'] = meal
-            recipe_id = save_recipe(chat_id, recipe_response, recipes_collection)
+            recipe_id = save_recipe(chat_id, recipe_response, recipes_collection,state)
             enriched = find_checkers_top_product(recipe_response, products_collection)
             message = build_shopping_list(enriched)
             
