@@ -122,34 +122,34 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
     advanced_users = ["27712296906"] #define advanced users for access to order flow
     try:
         if state == 'waiting_for_inspiration':  
-                send_message(chat_id, f"🥣 Mixing up a meal...")
-                update_user_state(chat_id, "processing", users_collection)
-                recipe_response = get_inspiration(meal)# Save recipe to MongoDB
-                recipe_id = save_recipe(chat_id, recipe_response, recipes_collection,state)
-                enriched = find_checkers_top_product(recipe_response, products_collection)
+            send_message(chat_id, f"🥣 Mixing up a meal...")
+            update_user_state(chat_id, "processing", users_collection)
+            recipe_response = get_inspiration(meal)# Save recipe to MongoDB
+            recipe_id = save_recipe(chat_id, recipe_response, recipes_collection,state)
+            enriched = find_checkers_top_product(recipe_response, products_collection)
 
-                message = build_shopping_list(enriched)
-                send_message(chat_id, message)
-                if chat_id in advanced_users: #only offer order option for advanced users.
-                    send_message(
-                        chat_id,
-                        "Would you like the recipe instructions? 📝",
-                        buttons=[
-                            {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
-                            {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
-                            {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-                        ]
-                    )
-                else: #other users get simplified flow.
-                    send_message(
-                        chat_id,
-                        "Would you like the recipe instructions? 📝",
-                        buttons=[
-                            {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
-                            {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
-                        ]
-                    )
-                update_user_state(chat_id, "offer_recipe", users_collection)
+            message = build_shopping_list(enriched)
+            send_message(chat_id, message)
+            if chat_id in advanced_users: #only offer order option for advanced users.
+                send_message(
+                    chat_id,
+                    "Would you like the recipe instructions? 📝",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                        {"type": "reply", "reply": {"id": "order", "title": "🛍️ Order"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )
+            else: #other users get simplified flow.
+                send_message(
+                    chat_id,
+                    "Would you like the recipe instructions? 📝",
+                    buttons=[
+                        {"type": "reply", "reply": {"id": "send_recipe", "title": "✅ Yes, send recipe"}},
+                        {"type": "reply", "reply": {"id": "no_thanks", "title": "❌ No thanks"}}
+                    ]
+                )
+            update_user_state(chat_id, "offer_recipe", users_collection)
 
         elif state == 'waiting_for_meal':
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
