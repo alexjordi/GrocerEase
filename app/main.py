@@ -142,6 +142,15 @@ async def whatsapp_webhook(req: Request):
     # --- State machine ---
     if state == "start":
         return start(chat_id, users_collection)
+    
+    elif state == 'processing':
+        last_updated = user_info.get("last_updated")
+        if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=20):
+            send_message(chat_id, "Please wait, your previous request is still being processed. ⏳")
+            return {"ok": True}
+        else:
+            restart(chat_id, users_collection)
+            return {"ok": True}
 
     elif state == "choose_option":
         if msg_type != "interactive":

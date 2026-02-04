@@ -123,6 +123,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
     try:
         if state == 'waiting_for_inspiration':  
                 send_message(chat_id, f"🥣 Mixing up a meal...")
+                update_user_state(chat_id, "processing", users_collection)
                 recipe_response = get_inspiration(meal)# Save recipe to MongoDB
                 recipe_id = save_recipe(chat_id, recipe_response, recipes_collection,state)
                 enriched = find_checkers_top_product(recipe_response, products_collection)
@@ -152,6 +153,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
 
         elif state == 'waiting_for_meal':
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
+            update_user_state(chat_id, "processing", users_collection)
             meal = meal.lower().strip()
             recipe_response = get_recipe(recipes_collection, meal)
             recipe_response['name'] = meal
