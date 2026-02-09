@@ -33,6 +33,7 @@ app = FastAPI()
 
 # --- MongoDB setup ---
 MONGO_URI = os.getenv("uri")
+VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "x")
 client = MongoClient(MONGO_URI, server_api=ServerApi('1'))
 db_users = client.get_database("Users")
 users_collection = db_users.get_collection("userStates")
@@ -52,8 +53,44 @@ def handle_error(chat_id: str, message: str, exc: Exception = None, reset: bool 
     if reset:
         reset_user_state(chat_id, users_collection)
 
+@app.get("/access")
+async def check_whatsapp_access():
+    try:
+        token = os.getenv("WHATSAPP_TOKEN")
+        phone_number_id = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
 
-VERIFY_TOKEN = os.getenv("VERIFY_TOKEN", "x")
+        url = f"https://graph.facebook.com/v17.0/{phone_number_id}"
+        headers = {
+            "Authorization": f"Bearer {token}"
+        }
+
+        response = requests.get(url, headers=headers, timeout=10)
+
+        if response.status_code == 200:
+            return {
+                "status": "ok",
+                "whatsapp_access": "valid",
+                "response": response.json(),
+                "timestamp": datetime.utcnow().isoformat()
+            }
+        else:
+            return {
+                "status": "error",
+                "whatsapp_access": "invalid",
+                "status_code": response.status_code,
+                "response": response.text,
+                "timestamp": datetime.utcnow().isoformat()
+            }
+
+    except Exception as e:
+        logger.error(f"Access check failed: {e}")
+        return {
+            "status": "error",
+            "whatsapp_access": "failed",
+            "error": str(e),
+            "timestamp": datetime.utcnow().isoformat()
+        }
+
 
 @app.get("/")
 async def verify_webhook(request: Request):
