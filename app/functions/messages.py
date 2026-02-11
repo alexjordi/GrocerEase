@@ -58,6 +58,21 @@ def send_message(chat_id: str, text: str, buttons: list[dict] = None, interactiv
     except Exception as e:
         logger.error(f"Error sending message to {chat_id}: {e}")
 
+def send_typing_indicator(message_id: str):
+    """Send typing indicator to WhatsApp"""
+    WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
+    WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
+    url = f"https://graph.facebook.com/v24.0/{WHATSAPP_PHONE_NUMBER_ID}/messages"
+    data = {
+        "messaging_product": "whatsapp",
+        "status": "read",
+        "message_id": message_id,
+        "typing_indicator": {
+        "type": "text"}
+    }
+    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+    requests.post(url, json=data, headers=headers)
+
 def restart(chat_id: str, users_collection):
     reset_user_state(chat_id, users_collection)
     lists = {
@@ -117,12 +132,15 @@ def choose_option(chat_id: str, reply_id: str, users_collection):
 
     return {"ok": True}
 
-def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, products_collection, recipes_collection, orders_collection):
+def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, products_collection, 
+                      recipes_collection, orders_collection, message_id):
     #meal is both meal name or ingredients based on the state
     advanced_users = ["27712296906"] #define advanced users for access to order flow
     try:
         if state == 'waiting_for_inspiration':  
             send_message(chat_id, f"🥣 Mixing up a meal...")
+            # --- Typing indicator ON ---
+            send_typing_indicator(message_id)
             update_user_state(chat_id, "processing", users_collection)
             recipe_response = get_inspiration(meal)# Save recipe to MongoDB
             recipe_id = save_recipe(chat_id, recipe_response, recipes_collection,state)
@@ -153,6 +171,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
 
         elif state == 'waiting_for_meal':
             send_message(chat_id, f"🔍 Searching for '{meal}'...")
+            send_typing_indicator(message_id)
             update_user_state(chat_id, "processing", users_collection)
             meal = meal.lower().strip()
             recipe_response = get_recipe(recipes_collection, meal)

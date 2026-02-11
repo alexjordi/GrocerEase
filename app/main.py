@@ -144,6 +144,7 @@ async def whatsapp_webhook(req: Request):
 
     message = value["messages"][0]
     chat_id = message["from"]
+    message_id = message["id"]
 
     # Detect message type (text or button reply)
     msg_type = message.get("type")
@@ -180,14 +181,14 @@ async def whatsapp_webhook(req: Request):
     if state == "start":
         return start(chat_id, users_collection)
     
-    elif state == 'processing':
-        last_updated = user_info.get("last_updated")
-        if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=20):
-            send_message(chat_id, "Please wait, your previous request is still being processed. ⏳")
-            return {"ok": True}
-        else:
-            restart(chat_id, users_collection)
-            return {"ok": True}
+    # elif state == 'processing':
+    #     last_updated = user_info.get("last_updated")
+    #     if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=20):
+    #         send_message(chat_id, "Please wait, your previous request is still being processed. ⏳")
+    #         return {"ok": True}
+    #     else:
+    #         restart(chat_id, users_collection)
+    #         return {"ok": True}
 
     elif state == "choose_option":
         if msg_type != "interactive":
@@ -197,7 +198,8 @@ async def whatsapp_webhook(req: Request):
         return choose_option(chat_id, reply_id, users_collection)
 
     elif state == "waiting_for_meal" or state == "waiting_for_inspiration":
-        return handle_meal_input(chat_id, text, state, users_collection, products_collection, recipes_collection, orders_collection)
+        return handle_meal_input(chat_id, text, state, users_collection, products_collection, 
+                                 recipes_collection, orders_collection, message_id)
 
     elif state == "offer_recipe":
         if msg_type != "interactive":
