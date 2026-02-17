@@ -5,6 +5,7 @@ from pymongo.server_api import ServerApi
 import os
 import time
 import logging
+import uuid
 from datetime import datetime
 from .functions.functions import send_message
 from .functions.mongo import *
@@ -133,11 +134,13 @@ Have a lovely day, Overlord 😄
 # --- Webhook endpoint ---
 @app.post("/")
 async def whatsapp_webhook(req: Request):
+    request_id = uuid.uuid4()
+    logger.info(f"Request: {request_id}")
     try:
         update = await req.json()
         value = update["entry"][0]["changes"][0]["value"]
     except Exception as e:
-        logger.error(f"Invalid WhatsApp payload: {e}")
+        logger.error(f"Request: {request_id}.Invalid WhatsApp payload: {e}")
         return {"ok": False}
 
     if "messages" not in value:
@@ -154,21 +157,21 @@ async def whatsapp_webhook(req: Request):
 
     if msg_type == "text":
         text = message["text"]["body"].strip()
-        logger.info(f"Received from {chat_id}: {text}")
+        logger.info(f"Request: {request_id}. Received from {chat_id}: {text}")
     elif msg_type == "interactive":
         interactive = message["interactive"]
         if interactive["type"] == "button_reply":
             text = interactive["button_reply"]["title"]
             reply_id = interactive["button_reply"]["id"]
-            logger.info(f"Button pressed: {reply_id} ({text})")
+            logger.info(f"Request: {request_id}. Button pressed: {reply_id} ({text})")
         elif interactive["type"] == "list_reply":
             text = interactive["list_reply"]["title"]
             reply_id = interactive["list_reply"]["id"]
-            logger.info(f"List item selected: {reply_id} ({text})")
+            logger.info(f"Request: {request_id}. List item selected: {reply_id} ({text})")
     elif msg_type == "location":
         location_payload = message["location"]
     else:
-        logger.warning(f"Unhandled message type: {msg_type}")
+        logger.warning(f"Request: {request_id}. Unhandled message type: {msg_type}")
         return {"ok": True}
 
     # --- Continue with your state machine logic ---
@@ -186,8 +189,7 @@ async def whatsapp_webhook(req: Request):
         last_updated = user_info.get("last_updated")
         if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=30):
             while state == 'processing':
-                send_message(chat_id, "I'm in jail")
-                logger.info("WhatsApp request is in jail.")
+                logger.info(f"Request: {request_id}. WhatsApp request is in jail.")
                 logger.info(value)
                 time.sleep(2)
                 user_info = get_user_state(chat_id, users_collection)
