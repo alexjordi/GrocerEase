@@ -210,7 +210,9 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
         price = 0
         
         for ingredient in enriched['ingredients']:
-            price += ingredient['priceWithoutDecimal']/100
+            if ingredient['priceWithoutDecimal']: 
+                price += ingredient['priceWithoutDecimal']/100
+                
         order = {
             "chat_id": chat_id,
             "status": "suggested",
