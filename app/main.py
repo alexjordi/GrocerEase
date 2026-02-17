@@ -149,6 +149,7 @@ async def whatsapp_webhook(req: Request):
     # Detect message type (text or button reply)
     msg_type = message.get("type")
     text = ""
+    reply_id = ""
 
     if msg_type == "text":
         text = message["text"]["body"].strip()

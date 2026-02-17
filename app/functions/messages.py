@@ -5,6 +5,7 @@ import logging
 import uuid
 from .mongo import *
 from .functions import get_recipe, build_shopping_list, find_checkers_top_product, send_order_webhook, get_inspiration
+import traceback
 
 # --- Logging setup ---
 logging.basicConfig(level=logging.INFO,format="%(asctime)s [%(levelname)s] %(message)s")
@@ -223,6 +224,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
     except Exception as e:
         send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
         logger.error(e)       
+        return {"ok": False, "traceback": traceback.format_exc()}
     return {"ok": True}
 
 def offer_recipe(chat_id: str, reply_id: str, users_collection, recipes_collection, orders_collection):
