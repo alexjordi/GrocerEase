@@ -223,7 +223,8 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
         save_order(chat_id, order, orders_collection)
     except Exception as e:
         send_message(chat_id, f"Error fetching recipe for '{meal}' 😕")
-        logger.error(e)       
+        logger.error(e)    
+        logger.error(traceback.format_exc())   
         return {"ok": False, "traceback": traceback.format_exc()}
     return {"ok": True}
 
