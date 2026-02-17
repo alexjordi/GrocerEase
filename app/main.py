@@ -1,4 +1,4 @@
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, BackgroundTasks
 from fastapi.responses import PlainTextResponse
 from pymongo import MongoClient
 from pymongo.server_api import ServerApi
@@ -133,7 +133,7 @@ Have a lovely day, Overlord 😄
 
 # --- Webhook endpoint ---
 @app.post("/")
-async def whatsapp_webhook(req: Request):
+async def whatsapp_webhook(req: Request, background_tasks: BackgroundTasks):
     request_id = uuid.uuid4()
     logger.info(f"Request: {request_id}")
     try:
@@ -208,8 +208,16 @@ async def whatsapp_webhook(req: Request):
         return choose_option(chat_id, reply_id, users_collection)
 
     elif state == "waiting_for_meal" or state == "waiting_for_inspiration":
-        return handle_meal_input(chat_id, text, state, users_collection, products_collection, 
-                                 recipes_collection, orders_collection, message_id)
+        background_tasks.add_task(
+            handle_meal_input, 
+            chat_id, text, state, 
+            users_collection, products_collection, 
+            recipes_collection, orders_collection, 
+            message_id
+        )
+        logger.info("Background task started")
+        # 2. Immediately return a 200 OK to stop WhatsApp from retrying
+        return {"status": "ok"}
 
     elif state == "offer_recipe":
         if msg_type != "interactive":
