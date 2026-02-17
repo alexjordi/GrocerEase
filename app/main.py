@@ -3,6 +3,7 @@ from fastapi.responses import PlainTextResponse
 from pymongo import MongoClient
 from pymongo.server_api import ServerApi
 import os
+import time
 import logging
 from datetime import datetime
 from .functions.functions import send_message
@@ -181,14 +182,20 @@ async def whatsapp_webhook(req: Request):
     if state == "start":
         return start(chat_id, users_collection)
     
-    # elif state == 'processing':
-    #     last_updated = user_info.get("last_updated")
-    #     if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=20):
-    #         send_message(chat_id, "Please wait, your previous request is still being processed. ⏳")
-    #         return {"ok": True}
-    #     else:
-    #         restart(chat_id, users_collection)
-    #         return {"ok": True}
+    elif state == 'processing':
+        last_updated = user_info.get("last_updated")
+        if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=30):
+            while state == 'processing':
+                logger.info("WhatsApp request is in jail.")
+                logger.info(value)
+                time.sleep(2)
+                user_info = get_user_state(chat_id, users_collection)
+                state = user_info.get("state")
+            return {"ok": True}
+        else:
+            send_message(chat_id, "Sorry, something went wrong, taking you back to the beginning.")
+            restart(chat_id, users_collection)
+            return {"ok": True}
 
     elif state == "choose_option":
         if msg_type != "interactive":
