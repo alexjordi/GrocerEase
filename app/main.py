@@ -186,6 +186,7 @@ async def whatsapp_webhook(req: Request):
         last_updated = user_info.get("last_updated")
         if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=30):
             while state == 'processing':
+                send_message(chat_id, "I'm in jail")
                 logger.info("WhatsApp request is in jail.")
                 logger.info(value)
                 time.sleep(2)
