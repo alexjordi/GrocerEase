@@ -188,12 +188,7 @@ async def whatsapp_webhook(req: Request, background_tasks: BackgroundTasks):
     elif state == 'processing':
         last_updated = user_info.get("last_updated")
         if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=30):
-            while state == 'processing':
-                logger.info(f"Request: {request_id}. WhatsApp request is in jail.")
-                logger.info(value)
-                time.sleep(2)
-                user_info = get_user_state(chat_id, users_collection)
-                state = user_info.get("state")
+            send_message(chat_id, "⏳ Chef is still busy in the kitchen, we're working on it.")
             return {"ok": True}
         else:
             send_message(chat_id, "Sorry, something went wrong, taking you back to the beginning.")
