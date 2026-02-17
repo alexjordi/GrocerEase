@@ -152,6 +152,7 @@ async def whatsapp_webhook(req: Request):
 
     if msg_type == "text":
         text = message["text"]["body"].strip()
+        logger.info(f"Received from {chat_id}: {text}")
     elif msg_type == "interactive":
         interactive = message["interactive"]
         if interactive["type"] == "button_reply":
@@ -167,8 +168,6 @@ async def whatsapp_webhook(req: Request):
     else:
         logger.warning(f"Unhandled message type: {msg_type}")
         return {"ok": True}
-
-    logger.info(f"Received from {chat_id}: {text}")
 
     # --- Continue with your state machine logic ---
     user_info = get_user_state(chat_id, users_collection)
