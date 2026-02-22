@@ -152,11 +152,11 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
             log.info(f"Fetching inspiration for {chat_id} with ingredients: {meal}")
             recipe_response = get_inspiration(meal, request_id)
             recipe_id = save_recipe(chat_id, recipe_response, recipes_collection, state, request_id)
+            enriched = find_checkers_top_product(recipe_response, products_collection, request_id)
             price = 0
             for ingredient in enriched['ingredients']:
                 if ingredient['priceWithoutDecimal']: 
                     price += ingredient['priceWithoutDecimal']/100
-            enriched = find_checkers_top_product(recipe_response, products_collection, request_id)
 
             message = build_shopping_list(enriched, request_id)
             send_message(chat_id, message, request_id=request_id)
