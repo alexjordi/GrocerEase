@@ -22,7 +22,8 @@ if os.getenv("RENDER") is None:
 
 
 log = make_logger("App Startup")
-REQUIRED_ENV_VARS = ["WHATSAPP_TOKEN", "ORDER_WEBHOOK_URL", "WHATSAPP_PHONE_NUMBER_ID", "uri", "SHORT_IO_KEY", "OPENAI_API_KEY"]
+REQUIRED_ENV_VARS = ["WHATSAPP_TOKEN", "ORDER_WEBHOOK_URL", "WHATSAPP_PHONE_NUMBER_ID", 
+                     "uri", "SHORT_IO_KEY", "OPENAI_API_KEY", "MODEL_NAME"]
 missing_vars = [var for var in REQUIRED_ENV_VARS if not os.getenv(var)]
 if missing_vars:
     error_msg = f"Missing required environment variables: {', '.join(missing_vars)}"
