@@ -1,20 +1,16 @@
 import requests
 import os
 from datetime import datetime
-import logging
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
 from .mongo import check_for_cached_recipe
-import uuid
-
-# --- Logging setup ---
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger(__name__)
+from .logger import make_logger
 
 ### Connections ###
-def send_message(chat_id: str, text: str, buttons: list[dict] = None):
+def send_message(chat_id: str, text: str, buttons: list[dict] = None, request_id: str = "-"):
     """Send message via WhatsApp Cloud API."""
+    log = make_logger(request_id)
     WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
     WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
     API_URL = f"https://graph.facebook.com/v24.0/{WHATSAPP_PHONE_NUMBER_ID}/messages"
@@ -45,16 +41,18 @@ def send_message(chat_id: str, text: str, buttons: list[dict] = None):
 
     try:
         response = requests.post(API_URL, headers=headers, json=data)
-        logger.info(f"Sent message to {chat_id}: {response.status_code}")
+        log.info(f"Sent message to {chat_id}: {response.status_code}")
     except Exception as e:
-        logger.error(f"Error sending message to {chat_id}: {e}")
+        log.error(f"Error sending message to {chat_id}: {e}")
 
-def send_order_webhook(chat_id: str, enriched_response: dict):
+
+def send_order_webhook(chat_id: str, enriched_response: dict, request_id: str = "-"):
     """Send order webhook to external service"""
-    webhook_url = os.getenv("ORDER_WEBHOOK_URL")  # Set this in your environment variables
+    log = make_logger(request_id)
+    webhook_url = os.getenv("ORDER_WEBHOOK_URL")
     
     if not webhook_url:
-        logger.error("ORDER_WEBHOOK_URL not configured")
+        log.error("ORDER_WEBHOOK_URL not configured")
         raise ValueError("Webhook URL not configured")
     
     payload = {
@@ -72,21 +70,23 @@ def send_order_webhook(chat_id: str, enriched_response: dict):
             timeout=10
         )
         response.raise_for_status()
-        logger.info(f"Order webhook sent successfully for chat_id {chat_id}")
+        log.info(f"Order webhook sent successfully for chat_id {chat_id}")
     except requests.exceptions.RequestException as e:
-        logger.error(f"Failed to send order webhook for chat_id {chat_id}: {e}")
+        log.error(f"Failed to send order webhook for chat_id {chat_id}: {e}")
         raise
              
     except Exception as e:
-        logger.error(f"Unhandled error processing update: {e}")
+        log.error(f"Unhandled error processing update: {e}")
         return {"ok": False, "error": str(e)}
 
     return {"ok": True}
 
-def get_recipe(recipes_collection, recipe_input):
+
+def get_recipe(recipes_collection, recipe_input, request_id: str = "-"):
+    log = make_logger(request_id)
 
     # First check if we already have the recipe
-    recipe = check_for_cached_recipe(recipes_collection, recipe_input)
+    recipe = check_for_cached_recipe(recipes_collection, recipe_input, request_id)
     if recipe:
         return recipe
 
@@ -115,7 +115,6 @@ def get_recipe(recipes_collection, recipe_input):
     
     categories_str = ", ".join(CATEGORIES)
 
-
     instruction = f""""You are a recipe bot. You will create a recipe based on the meal description provided.
     The recipe should include a list of ingredients and step-by-step cooking instructions. 
     All measurements should be in metric and you should use shorthand units.
@@ -126,8 +125,9 @@ def get_recipe(recipes_collection, recipe_input):
     Each ingredient should include a category from one of the following: {categories_str}
     """
 
+    log.info(f"Calling OpenAI for recipe: {recipe_input}")
     client = OpenAI()
-    MODEL_NAME = "gpt-4o-mini"
+    MODEL_NAME = os.getenv("MODEL_NAME")
     response = client.responses.create(
         model=MODEL_NAME,
         instructions=instruction,
@@ -141,7 +141,10 @@ def get_recipe(recipes_collection, recipe_input):
 
     return json.loads(response.output_text)
 
-def get_inspiration(recipe_input):
+
+def get_inspiration(recipe_input, request_id: str = "-"):
+    log = make_logger(request_id)
+
     class Ingredient(BaseModel):
         model_config = ConfigDict(extra="forbid")
         name: str
@@ -167,7 +170,6 @@ def get_inspiration(recipe_input):
     
     categories_str = ", ".join(CATEGORIES)
 
-
     instruction = f"""
     You are a recipe bot. Based on the list of ingredients provided by the user, you will suggest a creative and tasty meal idea.
     You may choose to use only some of the provided ingredients, not necessarily all of them.
@@ -185,8 +187,9 @@ def get_inspiration(recipe_input):
     - The recipe should be realistic, practical, and flavourful.
     """
 
+    log.info(f"Calling OpenAI for inspiration with ingredients: {recipe_input}")
     client = OpenAI()
-    MODEL_NAME = "gpt-4o-mini"
+    MODEL_NAME = os.getenv("MODEL_NAME")
     response = client.responses.create(
         model=MODEL_NAME,
         instructions=instruction,
@@ -200,7 +203,8 @@ def get_inspiration(recipe_input):
 
     return json.loads(response.output_text)
 
-def choose_best_pantry_check(top_results: dict, dish: str) -> list[dict]:
+
+def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-") -> list[dict]:
     """
     Use AI to select the best matching grocery product for each ingredient and flag pantry staples.
     
@@ -213,43 +217,34 @@ def choose_best_pantry_check(top_results: dict, dish: str) -> list[dict]:
         list[dict]: Selections with keys:
                    - ingredient (str): Ingredient name
                    - selectedIndex (int | None): Index of selected product, or None if no match
-                   - pantryItem (bool): True if likely already available (salt, pepper, etc.)
-    
-    Raises:
-        OpenAIError: If API call fails
-        JSONDecodeError: If response cannot be parsed
+                   - pantryItem (bool): Whether the ingredient is a pantry staple
     """
-    
-    client = OpenAI()
-    
-    MODEL_NAME = "gpt-4o-mini"
+    log = make_logger(request_id)
 
-    class IngredientSelection(BaseModel):
+    class Selection(BaseModel):
         model_config = ConfigDict(extra="forbid")
         ingredient: str
-        selectedIndex: int | None  # None if no suitable option
+        selectedIndex: int | None
         pantryItem: bool
 
     class BatchSelection(BaseModel):
         model_config = ConfigDict(extra="forbid")
-        selections: list[IngredientSelection]
+        selections: list[Selection]
 
     schema = BatchSelection.model_json_schema()
 
-    # Build a payload of all ingredients + options
     batch_options = []
-    for ingredient, options in top_results.items():
-        relevant_keys = ['displayName', 'displayCategories']
-        cleaned_options = [{key: option[key] for key in relevant_keys} for option in options]
-        batch_options.append({
-            "ingredient": ingredient,
-            "options": cleaned_options
-        })
+    for ingredient, products in top_results.items():
+        options = [{"displayName": p.get("name", ""), "displayCategories": p.get("displayCategories", [])} for p in products]
+        batch_options.append({"ingredient": ingredient, "options": options})
+
+    client = OpenAI()
+    MODEL_NAME = os.getenv("MODEL_NAME")
 
     instruction = f"""
     You are a professional grocery shopper helping a chef prepare {dish}. 
     Your task is to carefully select the best grocery product for each ingredient, and add a true/false flag to each selection to indicate whether the product is in the following pantry list: 
-    [salt , pepper, canola oil, sunflower oil, olive oil, cooking oil, vinegar, flour]
+    [salt, pepper, canola oil, sunflower oil, olive oil, cooking oil, vinegar, flour]
 
     Rules:
     1. Only choose items that are a clear semantic match to the ingredient.
@@ -266,14 +261,14 @@ def choose_best_pantry_check(top_results: dict, dish: str) -> list[dict]:
     Example:
     Ingredient: Chicken Breast
     Options: [
-      {{"displayName": "Free Range Chicken Breast 1kg", "displayCategories": ["Meat"]}},
+      {{"displayName": "Free Range Chicken Fillet 1kg", "displayCategories": ["Meat"]}},
       {{"displayName": "Chicken Wings 1kg", "displayCategories": ["Meat"]}}
     ]
     Answer: {{"ingredient": "Chicken Breast", "selectedIndex": 0, "pantryItem": false}}
 
-    Now process the following ingredient-option sets.
     """
     
+    log.info(f"Calling OpenAI for pantry/product selection for dish: {dish}")
     response = client.responses.create(
         model=MODEL_NAME,
         instructions=instruction,
@@ -293,13 +288,16 @@ def choose_best_pantry_check(top_results: dict, dish: str) -> list[dict]:
     # Return the selections
     return batch_response["selections"]
 
-def find_checkers_top_product(recipe_response, collection):
+
+def find_checkers_top_product(recipe_response, collection, request_id: str = "-"):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
+    log = make_logger(request_id)
     ingredients = recipe_response['ingredients']
     names = [ing['name'] for ing in ingredients]
     embedding_texts = [f"Ingredient: {ing['name']} (category: {ing['category']})" for ing in ingredients]
     # batch embeddings
     open_ai_client = OpenAI()
+    log.info(f"Generating embeddings for {len(names)} ingredients")
     embeddings = generate_embeddings_batch(open_ai_client, embedding_texts)
 
     top_results = {}
@@ -326,7 +324,7 @@ def find_checkers_top_product(recipe_response, collection):
         top_results[name] = results
 
     # Choose best option per ingredient using AI
-    selections = choose_best_pantry_check(top_results, recipe_response['name'])
+    selections = choose_best_pantry_check(top_results, recipe_response['name'], request_id)
     
     # Create a lookup dictionary for easy access
     selection_lookup = {sel['ingredient']: sel for sel in selections}
@@ -336,10 +334,9 @@ def find_checkers_top_product(recipe_response, collection):
         sel = selection_lookup.get(name)
         if sel and sel['selectedIndex'] is not None:
             selected_product = result_list[sel['selectedIndex']]
-            selected_product['pantryItem'] = sel['pantryItem']  # Add pantry flag to product
+            selected_product['pantryItem'] = sel['pantryItem']
             top_results[name] = selected_product
         else:
-            # No suitable match found
             top_results[name] = None
     
     # Update ingredients with product information or None values
@@ -354,16 +351,18 @@ def find_checkers_top_product(recipe_response, collection):
             ingredient['product_name'] = product['name']
             ingredient['pantryItem'] = product['pantryItem']
         else:
-            # No match found - set all to None
             ingredient['id'] = None
             ingredient['product_url'] = None
             ingredient['priceWithoutDecimal'] = None
             ingredient['product_name'] = None
             ingredient['pantryItem'] = None
         
+    log.info(f"Product matching complete for {len(names)} ingredients")
     return recipe_response
 
-def shorten_urls(links: list[str]):
+
+def shorten_urls(links: list[str], request_id: str = "-"):
+    log = make_logger(request_id)
     links_payload = [{"originalURL": link} for link in links]
 
     payload = {
@@ -382,11 +381,14 @@ def shorten_urls(links: list[str]):
 
     if response.status_code == 200 or response.status_code == 201:
         shortened_links = {item['originalURL']:item['shortURL'] for item in response.json()}
+        log.info(f"Shortened {len(links)} URLs successfully")
         return shortened_links
     else:
-        return {link: link for link in links} # just return the original links if error
+        log.warning(f"URL shortening failed ({response.status_code}), returning original URLs")
+        return {link: link for link in links}
 
-def build_shopping_list(recipe_response):
+
+def build_shopping_list(recipe_response, request_id: str = "-"):
     
     # Build message string
     title = recipe_response['name']
@@ -396,7 +398,7 @@ def build_shopping_list(recipe_response):
     shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n"
 
     links = [item['product_url'] for item in recipe_response['ingredients']]
-    shortened_links = shorten_urls(links)
+    shortened_links = shorten_urls(links, request_id)
 
     pantry_items = []
     for item in recipe_response['ingredients']:
@@ -419,7 +421,7 @@ def build_shopping_list(recipe_response):
             price = item['priceWithoutDecimal']
             
             try:
-                price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
+                price = f"R{float(price)/100:.2f}"
             except (ValueError, TypeError):
                 price = 'N/A'
 
@@ -441,7 +443,7 @@ def build_shopping_list(recipe_response):
             price = pantry_item['priceWithoutDecimal']
             
             try:
-                price = f"R{float(price)/100:.2f}"  # Format to 2 decimals
+                price = f"R{float(price)/100:.2f}"
             except (ValueError, TypeError):
                 price = 'N/A'
 
