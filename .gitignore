@@ -215,3 +215,4 @@ scraper/checkers_products_test_sample.json
 scraper/checkers_products_full.json
 scraper/jsons
 /demo.ipynb
+/scraper/checkers_cookies.json

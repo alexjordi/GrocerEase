@@ -12,9 +12,9 @@ from tqdm import tqdm
 load_dotenv()
 
 # --- Configuration ---
-INPUT_FILENAME = 'jsons/checkers_products_full.json'
+INPUT_FILENAME = 'jsons/checkers_products.json'
 OUTPUT_FILENAME = 'jsons/clean_data.json'
-MODEL_NAME = 'gpt-4o-mini'
+MODEL_NAME = 'gpt-5-mini'
 EMBED_MODEL = "text-embedding-3-small"
 
 CATEGORIES = ["Meat","Fresh Vegetables","Fruits","Dairy","Bakery",
@@ -58,33 +58,107 @@ def process_item(item, client):
     return final_clean_item
 
 
+# --- Few-shot example used in the prompt ---
+FEW_SHOT_INPUT = {
+    "name": "Chicken Breast Fillets 500g",
+    "displayName": "Chicken Breast Fillets 500g",
+    "description": "Fresh skinless chicken breast fillets. Great for grilling, baking or stir frying.",
+    "shortDescription": "Fresh skinless chicken breast fillets 500g",
+    "displayCategories": ["Meat & Poultry", "Chicken"],
+    "unitOfMeasure": "each",
+    "weightOptions": ["500g", "1kg"]
+}
+
+FEW_SHOT_OUTPUT = {
+    "embedding_text": (
+        "Chicken breast, also known as chicken breast fillet or skinless chicken breast. "
+        "Fresh boneless chicken, 500g. Used in stir fry, grilling, baking, curries, salads, sandwiches. "
+    ),
+    "synonyms": [
+        "chicken breast", "chicken fillet", "skinless chicken breast",
+        "boneless chicken", "chicken breast fillet", "chicken pieces"
+    ],
+    "category": "Meat"
+}
+
+
 def openai_clean_data(client: OpenAI, item_data: dict, switch: bool) -> dict:
-    """Use OpenAI Responses API to clean product info, add synonyms, and categorise."""
+    """
+    Use the OpenAI Responses API to enrich product data for semantic search.
+
+    Generates:
+      - embedding_text: keyword-dense text optimised for ingredient query matching
+      - synonyms:       alternate names a shopper might search
+      - category:       single label from CATEGORIES
+
+    Args:
+        client:    Authenticated OpenAI client.
+        item_data: Raw product dict containing fields from KEYS_TO_KEEP.
+        switch:    Feature flag — returns {} immediately if False.
+
+    Returns:
+        Enriched dict with embedding_text, synonyms, and category.
+        On API failure, returns a best-effort fallback with an openai_error key.
+    """
     if not switch:
         return {}
 
-    item = item_data
     categories_str = ", ".join(CATEGORIES)
 
+    # Strip fields that add noise without helping enrichment (price, stock, URLs, etc.)
+    ENRICHMENT_FIELDS = [
+        "name", "displayName", "description",
+        "shortDescription", "longDescription",
+        "displayCategories", "unitOfMeasure", "weightOptions"
+    ]
+    payload = {k: item_data[k] for k in ENRICHMENT_FIELDS if item_data.get(k)}
+
     instruction = f"""
-    You are an expert in retail product data enrichment.
-    Your job is to produce structured, high-quality product text for use in text embedding and semantic search.
-    The embeddings will be used to match recipe ingredients to supermarket products.
-    
-    For each product input, generate:
-    - 'embedding_text': a single, descriptive sentence combining product name, brand, category, synonyms, and relevant use cases.
-      The goal is to make this text maximally informative for vector similarity (e.g. “Beef mince, also known as ground beef or minced beef, used in dishes like bolognese or tacos.”)
-    - 'synonyms': a list of 3-7 common alternate names or equivalent search terms for the product (e.g. ["minced beef", "ground beef", "beef mince", "beef mince 500g"]).
-    - 'category': choose ONLY one category from this fixed list: {categories_str}
-    
-    Respond ONLY with a valid JSON object matching this schema.
-    """
+You are a retail data enrichment expert. Your output will be used to generate text embeddings
+for matching recipe ingredients to supermarket products via semantic search.
+
+Users search with short ingredient queries like:
+  "carrots", "chicken breast", "minced beef", "whole milk", "cheddar"
+
+Your job is to produce output that scores high similarity against these short queries.
+
+━━━ RULES ━━━
+
+embedding_text:
+  - Lead with the CORE INGREDIENT NAME — not the brand, not the weight
+  - Immediately list all common synonyms and alternate names
+  - Include relevant cooking contexts or dish names (bolognese, stir fry, etc.)
+  - Stay under 60 words — dense and keyword-rich, NOT a fluent essay
+  - Never start with the brand name
+
+synonyms:
+  - 3-7 terms a shopper might actually type
+  - Cover: singular/plural, regional variants, preparation styles, colloquial names
+  - Do NOT repeat the exact displayName
+
+category:
+  - Choose exactly ONE from this list: {categories_str}
+  - Never invent a new category
+
+━━━ EXAMPLE ━━━
+
+Input:
+{json.dumps(FEW_SHOT_INPUT, indent=2)}
+
+Output:
+{json.dumps(FEW_SHOT_OUTPUT, indent=2)}
+
+━━━ YOUR TASK ━━━
+
+Apply the same logic to the product provided in the user message.
+Respond ONLY with a valid JSON object. No explanation, no markdown fences.
+"""
 
     try:
         response = client.responses.create(
             model=MODEL_NAME,
             instructions=instruction,
-            input=json.dumps(item),
+            input=json.dumps(payload),
             text={
                 "format": {
                     "type": "json_schema",
@@ -95,13 +169,30 @@ def openai_clean_data(client: OpenAI, item_data: dict, switch: bool) -> dict:
             }
         )
 
-        return json.loads(response.output_text)
+        result = json.loads(response.output_text)
+
+        # Safety net: ensure the core ingredient name leads the embedding text.
+        # The model can drift toward leading with brand/weight — this corrects it.
+        core_name = (item_data.get("displayName") or item_data.get("name", "")).strip()
+        embedding_text = result.get("embedding_text", "")
+        if core_name and not embedding_text.lower().startswith(core_name.lower()):
+            result["embedding_text"] = f"{core_name}. {embedding_text}"
+
+        return result
 
     except Exception as e:
-        print(f"⚠️ OpenAI API Error for item {item_data.get('id', 'N/A')}: {e}")
+        product_id = item_data.get("id", "N/A")
+        print(f"⚠️ OpenAI API error for product {product_id}: {e}")
+
+        # Fallback: build a plain embedding text from raw fields so the product
+        # is still embeddable, just with lower recall quality.
+        fallback_name = (item_data.get("displayName") or item_data.get("name", "")).strip()
+        fallback_desc = (item_data.get("shortDescription") or item_data.get("description", "")).strip()
+        fallback_text = f"{fallback_name} {fallback_desc}".strip()
+
         return {
             "openai_error": str(e),
-            "embedding_text": f"{item.get('name', '')} | {item.get('description', '')}",
+            "embedding_text": fallback_text,
             "category": "Other",
             "synonyms": []
         }

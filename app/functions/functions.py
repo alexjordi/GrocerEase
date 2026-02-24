@@ -271,6 +271,7 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
     log.info(f"Calling OpenAI for pantry/product selection for dish: {dish}")
     response = client.responses.create(
         model=MODEL_NAME,
+        temperature=0,
         instructions=instruction,
         input=json.dumps(batch_options),
         text={
@@ -290,74 +291,132 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
 
 
 def find_checkers_top_product(recipe_response, collection, request_id: str = "-"):
-    """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
+    """
+    Query Atlas for each ingredient using Hybrid Search (Vector + Category Filter).
+    Returns top candidates to be re-ranked by the next AI step.
+    """
     log = make_logger(request_id)
+    
     ingredients = recipe_response['ingredients']
-    names = [ing['name'] for ing in ingredients]
-    embedding_texts = [f"Ingredient: {ing['name']} (category: {ing['category']})" for ing in ingredients]
-    # batch embeddings
-    open_ai_client = OpenAI()
-    log.info(f"Generating embeddings for {len(names)} ingredients")
-    embeddings = generate_embeddings_batch(open_ai_client, embedding_texts)
+    
+    # 1. Prepare Embedding Texts
+    # If your recipe AI provides a 'quantity' or 'note', append it (e.g., "Beef Mince 500g").
+    embedding_inputs = [ing['name'] for ing in ingredients]
+    
+    # 2. Batch Embeddings
+    client = OpenAI()
+    log.info(f"Generating embeddings for {len(embedding_inputs)} ingredients")
+    
+    try:
+        # If using standard OpenAI SDK directly:
+        response = client.embeddings.create(input=embedding_inputs, model="text-embedding-3-small")
+        embeddings = [data.embedding for data in response.data]
+    except Exception as e:
+        log.error(f"Embedding generation failed: {e}")
+        return recipe_response # Return early or handle gracefully
 
-    top_results = {}
-    for name, embedding in zip(names, embeddings):
+    top_results_map = {}
+
+    # 3. Execute Search for each ingredient
+    for i, ing in enumerate(ingredients):
+        name = ing['name']
+        category = ing.get('category') # e.g., "Meat"
+        vector = embeddings[i]
+        
+        # A. Define the Projection
+        # We need MORE data for the second AI step (Price, Stock, Description)
+        # to make intelligent choices (e.g., picking the cheaper option).
+        projection = {
+            "name": 1, 
+            "priceWithoutDecimal": 1, 
+            "product_url": 1,
+            "shortDescription": 1,
+            "embedding_text": 1, # Useful context for the AI
+            "isStockAvailable": 1,
+            "pantryItem": 1,
+            "score": {"$meta": "vectorSearchScore"}
+        }
+
+        # B. Strategy 1: Strict Category Filter (High Precision)
+        # Only look for "Beef Mince" inside the "Meat" category.
         pipeline = [
-        {
-            "$vectorSearch": {
-                "queryVector": embedding,
-                "path": "embedding",
-                "numCandidates": 100,
-                "limit": 3,
-                "index": "vector_index"
-            }
-        },
-        {
-            "$project": {"embedding": 0,
-                        "openai_error": 0,
-                        "score": {"$meta": "vectorSearchScore"}
-                        }
-            }
-    ]
+            {
+                "$vectorSearch": {
+                    "index": "vector_index",
+                    "path": "embedding",
+                    "queryVector": vector,
+                    "numCandidates": 100,
+                    "limit": 5,
+                    "filter": {
+                        "category": {"$eq": category} 
+                    }
+                }
+            },
+            {"$project": projection}
+        ]
 
-        results = list(collection.aggregate(pipeline))
-        top_results[name] = results
+        # Use a try-block for DB operations
+        try:
+            candidates = list(collection.aggregate(pipeline))
+        except Exception as e:
+            log.error(f"Vector search failed for {name}: {e}")
+            candidates = []
 
-    # Choose best option per ingredient using AI
-    selections = choose_best_pantry_check(top_results, recipe_response['name'], request_id)
+        # C. Strategy 2: Fallback (Broad Search)
+        # If strict filtering returns nothing (maybe AI guessed category 'Pantry' 
+        # but product is 'Baking'), try again WITHOUT the filter.
+        if not candidates and category:
+            log.info(f"No results for {name} in category '{category}'. Retrying broadly.")
+            fallback_pipeline = [
+                {
+                    "$vectorSearch": {
+                        "index": "vector_index",
+                        "path": "embedding",
+                        "queryVector": vector,
+                        "numCandidates": 100,
+                        "limit": 5
+                    }
+                },
+                {"$project": projection}
+            ]
+            candidates = list(collection.aggregate(fallback_pipeline))
+
+        top_results_map[name] = candidates
+
+    # 4. Re-Ranking (The Second AI Step)
+    # Pass the rich candidate list to your selection function
+    selections = choose_best_pantry_check(top_results_map, recipe_response.get('name', 'Recipe'), request_id)
     
-    # Create a lookup dictionary for easy access
+    # Create lookup map
     selection_lookup = {sel['ingredient']: sel for sel in selections}
-    
-    # Update top_results with selected products and add pantry flag
-    for name, result_list in top_results.items():
-        sel = selection_lookup.get(name)
-        if sel and sel['selectedIndex'] is not None:
-            selected_product = result_list[sel['selectedIndex']]
-            selected_product['pantryItem'] = sel['pantryItem']
-            top_results[name] = selected_product
-        else:
-            top_results[name] = None
-    
-    # Update ingredients with product information or None values
+
+    # 5. Hydrate the Recipe Response
     for ingredient in recipe_response['ingredients']:
         name = ingredient['name']
-        product = top_results.get(name)
+        sel = selection_lookup.get(name)
         
-        if product is not None:
-            ingredient['id'] = product['id']
-            ingredient['product_url'] = product['product_url']
-            ingredient['priceWithoutDecimal'] = product['priceWithoutDecimal']
-            ingredient['product_name'] = product['name']
-            ingredient['pantryItem'] = product['pantryItem']
-        else:
-            ingredient['id'] = None
-            ingredient['product_url'] = None
-            ingredient['priceWithoutDecimal'] = None
-            ingredient['product_name'] = None
-            ingredient['pantryItem'] = None
-        
-    log.info(f"Product matching complete for {len(names)} ingredients")
+        # Default empty values
+        ingredient.update({
+            'id': None,
+            'product_url': None,
+            'priceWithoutDecimal': None,
+            'product_name': None,
+            'pantryItem': None
+        })
+
+        if sel and sel.get('selectedIndex') is not None:
+            # Get the actual product object from our earlier search results
+            candidates = top_results_map.get(name, [])
+            if 0 <= sel['selectedIndex'] < len(candidates):
+                chosen_product = candidates[sel['selectedIndex']]
+                ingredient['id'] = chosen_product.get('id')
+                ingredient['product_url'] = chosen_product.get('product_url')
+                ingredient['priceWithoutDecimal'] = chosen_product.get('priceWithoutDecimal')
+                ingredient['product_name'] = chosen_product.get('name')
+                # Trust the re-ranking AI's decision on pantry status, or fallback to product data
+                ingredient['pantryItem'] = sel.get('pantryItem')
+
+    log.info(f"Product matching complete for {len(ingredients)} ingredients")
     return recipe_response
 
 

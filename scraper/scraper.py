@@ -1,7 +1,4 @@
 
-import os 
-import numpy as np
-import time
 from functions import call_products_api
 import json
 import re
