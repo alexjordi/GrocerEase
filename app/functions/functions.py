@@ -204,7 +204,7 @@ def get_inspiration(recipe_input, request_id: str = "-"):
     return json.loads(response.output_text)
 
 
-def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-") -> list[dict]:
+def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> list[dict]:
     """
     Use AI to select the best matching grocery product for each ingredient and flag pantry staples.
     
@@ -225,7 +225,6 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
         model_config = ConfigDict(extra="forbid")
         ingredient: str
         selectedIndex: int | None
-        pantryItem: bool
 
     class BatchSelection(BaseModel):
         model_config = ConfigDict(extra="forbid")
@@ -243,14 +242,12 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
 
     instruction = f"""
     You are a professional grocery shopper helping a chef prepare {dish}. 
-    Your task is to carefully select the best grocery product for each ingredient, and add a true/false flag to each selection to indicate whether the product is in the following pantry list: 
-    [salt, pepper, canola oil, sunflower oil, olive oil, cooking oil, vinegar, flour]
+    Your task is to carefully select the best grocery product for each ingredient. Take into account the price and quantity of the options, but prioritize a strong semantic match to the ingredient name and category.
 
     Rules:
     1. Only choose items that are a clear semantic match to the ingredient.
     2. Reject options that are unrelated or inappropriate (e.g., wrong cut of meat, wrong flavour, wrong category).
     3. If no option is suitable, return null for selectedIndex.
-    4. Flag ingredients that are a semantic match to an item on the pantry list provided. 
 
     Process:
     - For each ingredient, look at the provided list of options.
@@ -264,7 +261,7 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
       {{"displayName": "Free Range Chicken Fillet 1kg", "displayCategories": ["Meat"]}},
       {{"displayName": "Chicken Wings 1kg", "displayCategories": ["Meat"]}}
     ]
-    Answer: {{"ingredient": "Chicken Breast", "selectedIndex": 0, "pantryItem": false}}
+    Answer: {{"ingredient": "Chicken Breast", "selectedIndex": 0}}
 
     """
     
@@ -330,8 +327,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
             "name": 1, 
             "priceWithoutDecimal": 1, 
             "product_url": 1,
-            "shortDescription": 1,
-            "embedding_text": 1, # Useful context for the AI
+            "embedding_text": 1,
             "isStockAvailable": 1,
             "pantryItem": 1,
             "score": {"$meta": "vectorSearchScore"}
@@ -385,7 +381,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
 
     # 4. Re-Ranking (The Second AI Step)
     # Pass the rich candidate list to your selection function
-    selections = choose_best_pantry_check(top_results_map, recipe_response.get('name', 'Recipe'), request_id)
+    selections = choose_best_product(top_results_map, recipe_response.get('name', 'Recipe'), request_id)
     
     # Create lookup map
     selection_lookup = {sel['ingredient']: sel for sel in selections}
@@ -401,7 +397,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
             'product_url': None,
             'priceWithoutDecimal': None,
             'product_name': None,
-            'pantryItem': None
+            'pantryItem': False
         })
 
         if sel and sel.get('selectedIndex') is not None:
@@ -413,8 +409,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
                 ingredient['product_url'] = chosen_product.get('product_url')
                 ingredient['priceWithoutDecimal'] = chosen_product.get('priceWithoutDecimal')
                 ingredient['product_name'] = chosen_product.get('name')
-                # Trust the re-ranking AI's decision on pantry status, or fallback to product data
-                ingredient['pantryItem'] = sel.get('pantryItem')
+                ingredient['pantryItem'] = chosen_product.get('pantryItem', False)
 
     log.info(f"Product matching complete for {len(ingredients)} ingredients")
     return recipe_response

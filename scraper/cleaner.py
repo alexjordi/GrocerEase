@@ -25,12 +25,12 @@ KEYS_TO_KEEP = ["id","name","displayName","description","shortDescription","long
                 "unitOfMeasure","priceWithoutDecimal","currency","displayCategories",
                 "articleNumber","product_url","weightOptions","isStockAvailable"]
 
-# --- Updated schema: added 'synonyms' #
 class Product(BaseModel):
     model_config = ConfigDict(extra="forbid")
     embedding_text: str
     category: str
     synonyms: list[str]
+    pantryItem: bool
 
 
 schema = Product.model_json_schema()
@@ -78,7 +78,8 @@ FEW_SHOT_OUTPUT = {
         "chicken breast", "chicken fillet", "skinless chicken breast",
         "boneless chicken", "chicken breast fillet", "chicken pieces"
     ],
-    "category": "Meat"
+    "category": "Meat",
+    "pantryItem": False
 }
 
 
@@ -114,45 +115,49 @@ def openai_clean_data(client: OpenAI, item_data: dict, switch: bool) -> dict:
     payload = {k: item_data[k] for k in ENRICHMENT_FIELDS if item_data.get(k)}
 
     instruction = f"""
-You are a retail data enrichment expert. Your output will be used to generate text embeddings
-for matching recipe ingredients to supermarket products via semantic search.
+    You are a retail data enrichment expert. Your output will be used to generate text embeddings
+    for matching recipe ingredients to supermarket products via semantic search.
 
-Users search with short ingredient queries like:
-  "carrots", "chicken breast", "minced beef", "whole milk", "cheddar"
+    Users search with short ingredient queries like:
+    "carrots", "chicken breast", "minced beef", "whole milk", "cheddar"
 
-Your job is to produce output that scores high similarity against these short queries.
+    Your job is to produce output that scores high similarity against these short queries.
 
-━━━ RULES ━━━
+    ━━━ RULES ━━━
 
-embedding_text:
-  - Lead with the CORE INGREDIENT NAME — not the brand, not the weight
-  - Immediately list all common synonyms and alternate names
-  - Include relevant cooking contexts or dish names (bolognese, stir fry, etc.)
-  - Stay under 60 words — dense and keyword-rich, NOT a fluent essay
-  - Never start with the brand name
+    embedding_text:
+    - Lead with the CORE INGREDIENT NAME — not the brand, not the weight
+    - Immediately list all common synonyms and alternate names
+    - Include relevant cooking contexts or dish names (bolognese, stir fry, etc.)
+    - Stay under 60 words — dense and keyword-rich, NOT a fluent essay
+    - Never start with the brand name
 
-synonyms:
-  - 3-7 terms a shopper might actually type
-  - Cover: singular/plural, regional variants, preparation styles, colloquial names
-  - Do NOT repeat the exact displayName
+    synonyms:
+    - 3-7 terms a shopper might actually type
+    - Cover: singular/plural, regional variants, preparation styles, colloquial names
+    - Do NOT repeat the exact displayName
 
-category:
-  - Choose exactly ONE from this list: {categories_str}
-  - Never invent a new category
+    category:
+    - Choose exactly ONE from this list: {categories_str}
+    - Never invent a new category
 
-━━━ EXAMPLE ━━━
+    pantryItem:
+        - true if this is a non-perishable item that could be stored in a pantry (e.g. canned tomatoes, pasta, spices)
+        - false for fresh produce, meat, dairy, and other perishables
 
-Input:
-{json.dumps(FEW_SHOT_INPUT, indent=2)}
+    ━━━ EXAMPLE ━━━
 
-Output:
-{json.dumps(FEW_SHOT_OUTPUT, indent=2)}
+    Input:
+    {json.dumps(FEW_SHOT_INPUT, indent=2)}
 
-━━━ YOUR TASK ━━━
+    Output:
+    {json.dumps(FEW_SHOT_OUTPUT, indent=2)}
 
-Apply the same logic to the product provided in the user message.
-Respond ONLY with a valid JSON object. No explanation, no markdown fences.
-"""
+    ━━━ YOUR TASK ━━━
+
+    Apply the same logic to the product provided in the user message.
+    Respond ONLY with a valid JSON object. No explanation, no markdown fences.
+    """
 
     try:
         response = client.responses.create(
