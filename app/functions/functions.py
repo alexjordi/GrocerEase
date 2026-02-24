@@ -4,7 +4,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
-from .mongo import check_for_cached_recipe
+from .mongo import check_for_cached_recipe, check_for_cached_embedding
 from .logger import make_logger
 
 ### Connections ###
@@ -509,10 +509,23 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
 
 
 # --- OpenAI Embedding Helper ---
-EMBED_MODEL = "text-embedding-3-small"
-def generate_embeddings_batch(open_ai_client, texts: list[str]):
+def generate_embeddings_batch(open_ai_client, texts: list[str], request_id: str = "-", embedding_collection=None):
+    return_dict = {}
+    require_embedding = []
+    for item in texts:
+        result = check_for_cached_embedding(embedding_collection, item, request_id)
+        if result:
+            return_dict[item] = result
+            # If cached, use the cached embedding instead of generating a new one
+        else:
+            require_embedding.append(item) 
+    if len(require_embedding) == 0:
+        return return_dict
     response = open_ai_client.embeddings.create(
-        model="text-embedding-3-small", 
-        input=texts
+        model=os.getenv("EMBED_MODEL"), 
+        input=require_embedding
     )
-    return [item.embedding for item in response.data]
+    for i,item in enumerate(response):
+        return_dict[require_embedding[i]]= response.data[i].embedding
+    return return_dict
+ 
