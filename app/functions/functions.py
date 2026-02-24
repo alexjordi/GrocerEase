@@ -525,5 +525,10 @@ def generate_embeddings_batch(open_ai_client, texts: list[str], request_id: str 
     )
     for i,item in enumerate(response):
         return_dict[require_embedding[i]]= response.data[i].embedding
+        embedding_collection.insert_one({
+        "saved_at": datetime.utcnow(),
+        "name": require_embedding[i],
+        "embedding": response.data[i].embedding
+        })
     return return_dict
  

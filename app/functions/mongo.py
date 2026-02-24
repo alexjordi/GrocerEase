@@ -152,7 +152,7 @@ def check_for_cached_embedding(embedding_collection, ingredient_name: str, reque
     log = make_logger(request_id)
     result = embedding_collection.find_one(
         {
-            "ingredient_name": ingredient_name
+            "name": ingredient_name
         },
     )
     
