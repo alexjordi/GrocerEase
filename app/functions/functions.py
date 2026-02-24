@@ -305,9 +305,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
     log.info(f"Generating embeddings for {len(embedding_inputs)} ingredients")
     
     try:
-        # If using standard OpenAI SDK directly:
-        response = client.embeddings.create(input=embedding_inputs, model="text-embedding-3-small")
-        embeddings = [data.embedding for data in response.data]
+        embeddings = generate_embeddings_batch(client, embedding_inputs, request_id, embedding_collection=collection)
     except Exception as e:
         log.error(f"Embedding generation failed: {e}")
         return recipe_response # Return early or handle gracefully
@@ -318,7 +316,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
     for i, ing in enumerate(ingredients):
         name = ing['name']
         category = ing.get('category') # e.g., "Meat"
-        vector = embeddings[i]
+        vector = embeddings[name]
         
         # A. Define the Projection
         # We need MORE data for the second AI step (Price, Stock, Description)
