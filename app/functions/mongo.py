@@ -147,3 +147,17 @@ def check_for_cached_recipe(recipes_collection, recipe_name: str, request_id: st
         return result["recipe"]
     else:
         return None
+
+def check_for_cached_embedding(embedding_collection, ingredient_name: str, request_id: str = "-"):
+    log = make_logger(request_id)
+    result = embedding_collection.find_one(
+        {
+            "ingredient_name": ingredient_name
+        },
+    )
+    
+    if result:
+        log.info(f"Found cached embedding for '{ingredient_name}'")
+        return result["embedding"]
+    else:
+        return None
