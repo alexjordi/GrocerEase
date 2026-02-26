@@ -7,6 +7,7 @@ STATE_TIMEOUT = timedelta(minutes=5)
 def get_user_state(chat_id: str, users_collection, request_id: str = "-") -> dict:
     """Get user state from MongoDB"""
     log = make_logger(request_id)
+    log.info(f"Getting state for user {chat_id}")
     user = users_collection.find_one({"chat_id": chat_id})
     
     if user:
@@ -22,6 +23,7 @@ def get_user_state(chat_id: str, users_collection, request_id: str = "-") -> dic
         }
     else:
         # New user - create initial state
+        log.info(f"New user {chat_id}")
         return reset_user_state(chat_id, users_collection, request_id)
 
 
@@ -145,5 +147,19 @@ def check_for_cached_recipe(recipes_collection, recipe_name: str, request_id: st
     if result:
         log.info(f"Found cached recipe for '{recipe_name}'")
         return result["recipe"]
+    else:
+        return None
+
+def check_for_cached_embedding(embedding_collection, ingredient_name: str, request_id: str = "-"):
+    log = make_logger(request_id)
+    result = embedding_collection.find_one(
+        {
+            "name": ingredient_name
+        },
+    )
+    
+    if result:
+        log.info(f"Found cached embedding for '{ingredient_name}'")
+        return result["embedding"]
     else:
         return None
