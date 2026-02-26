@@ -4,7 +4,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
-from .mongo import check_for_cached_recipe
+from .mongo import check_for_cached_recipe, check_cached_embedding
 from .logger import make_logger
 
 ### Connections ###
@@ -285,27 +285,29 @@ def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> 
     return batch_response["selections"]
 
 
-def find_checkers_top_product(recipe_response, collection, request_id: str = "-"):
+def find_checkers_top_product(recipe_response, product_collection, embedding_collection, request_id: str = "-"):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
     log = make_logger(request_id)
     ingredients = recipe_response['ingredients']
-    embedding_texts = [f"{ing['name']} ({ing['category']})" for ing in ingredients]
     # batch embeddings
     open_ai_client = OpenAI()
-    log.info(f"Generating embeddings for {len(ingredients)} ingredients")
-    embeddings = generate_embeddings_batch(open_ai_client, embedding_texts)
+    log.info(f"Getting embeddings for ingredients.")
+    embeddings = generate_embeddings_batch(open_ai_client, ingredients, embedding_collection, request_id)
+
     projection = {
         "name": 1, 
         "priceWithoutDecimal": 1, 
         "product_url": 1,
         "embedding_text": 1,
         "isStockAvailable": 1,
-        "category": 1
+        "category": 1,
+        "id": 1
     }
 
     top_results = {}
-    for ingredient, vector in zip(ingredients, embeddings):
+    for ingredient in ingredients:
         name = ingredient["name"] 
+        vector = embeddings[name]
         category = ingredient["category"]
         pipeline = [
             {
@@ -324,7 +326,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
             {"$project": projection}
         ]
 
-        candidates = list(collection.aggregate(pipeline))
+        candidates = list(product_collection.aggregate(pipeline))
 
         # If the search doesn't return any good matches in the category, broaden the search
         if len(candidates) < 3:
@@ -344,7 +346,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
                 },
                 {"$project": projection}
             ]
-            candidates = list(collection.aggregate(fallback_pipeline))
+            candidates = list(product_collection.aggregate(fallback_pipeline))
 
         top_results[name] = candidates
 
@@ -364,6 +366,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
             top_results[name] = None
     
     # Update ingredients with product information or None values
+    price = 0
     for ingredient in recipe_response['ingredients']:
         name = ingredient['name']
         product = top_results.get(name)
@@ -380,7 +383,14 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
             ingredient['priceWithoutDecimal'] = None
             ingredient['product_name'] = None
             ingredient['pantryItem'] = None
-        
+
+        if ingredient['priceWithoutDecimal']: 
+            try:
+                price += ingredient['priceWithoutDecimal']/100
+            except (ValueError, TypeError):
+                pass
+
+    recipe_response["price"] = price    
     log.info(f"Product matching complete for {len(ingredients)} ingredients")
     return recipe_response
 
@@ -418,24 +428,26 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
     title = recipe_response['name']
     ready_in = recipe_response['readyIn']
     servings = recipe_response['servings']
+    price = recipe_response['price']
 
-    shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n"
+    if price > 0:
+        shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n💰 Price: R{float(price)/100:.2f}"
+    else:
+        shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n"
 
     links = [item['product_url'] for item in recipe_response['ingredients']]
     shortened_links = shorten_urls(links, request_id)
 
     pantry_items = []
     for item in recipe_response['ingredients']:
-         
-        pantry = item['pantryItem']
-        if pantry:
+        if item['pantryItem']:
             pantry_items.append(item)
             continue
         name = item['name']
         amount = item['amount']
         unit = item['unit']
         
-        if isinstance(amount, float) and amount.is_integer():
+        if amount.is_integer():
             amount = int(amount)
 
         if item.get('id'):
@@ -443,7 +455,6 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
             product_url = shortened_links.get(item['product_url'], item['product_url'])
             product_name = item['product_name']
             price = item['priceWithoutDecimal']
-            
             try:
                 price = f"R{float(price)/100:.2f}"
             except (ValueError, TypeError):
@@ -479,10 +490,29 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
 
 
 # --- OpenAI Embedding Helper ---
-EMBED_MODEL = "text-embedding-3-small"
-def generate_embeddings_batch(open_ai_client, texts: list[str]):
+def generate_embeddings_batch(open_ai_client, ingredients, embedding_collection, request_id: str = "-"):
+    return_dict = {}
+    require_embedding = []
+    for ingredient in ingredients:
+        ingredient_name = ingredient["name"]
+        result = check_for_cached_embedding(embedding_collection, ingredient_name, request_id)
+        if result:
+            return_dict[ingredient_name] = result
+            # If cached, use the cached embedding instead of generating a new one
+        else:
+            require_embedding.append(ingredient_name) 
+    if len(require_embedding) == 0:
+        return return_dict
+   
     response = open_ai_client.embeddings.create(
-        model="text-embedding-3-small", 
-        input=texts
+        model=os.getenv("EMBED_MODEL"), 
+        input=require_embedding
     )
-    return [item.embedding for item in response.data]
+    for i, item in enumerate(response.data):
+        return_dict[require_embedding[i]] = item.embedding
+        embedding_collection.insert_one({
+            "saved_at": datetime.utcnow(),
+            "name": require_embedding[i],
+            "embedding": item.embedding
+            })
+    return return_dict

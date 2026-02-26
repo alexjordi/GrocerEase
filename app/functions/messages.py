@@ -140,19 +140,19 @@ def choose_option(chat_id: str, reply_id: str, users_collection, request_id: str
     return {"ok": True}
 
 def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, products_collection, 
-                      recipes_collection, orders_collection, message_id, request_id: str = "-"):
+                      recipes_collection, orders_collection, embedding_collection, message_id, request_id: str = "-"):
     #meal is both meal name or ingredients based on the state
     log = make_logger(request_id)
     advanced_users = ["27712296906"] #define advanced users for access to order flow
     try:
         if state == 'waiting_for_inspiration':  
             send_message(chat_id, f"🥣 Mixing up a meal...", request_id=request_id)
-            send_typing_indicator(message_id, request_id)
             update_user_state(chat_id, "processing", users_collection, request_id)
             log.info(f"Fetching inspiration for {chat_id} with ingredients: {meal}")
+            send_typing_indicator(message_id, request_id)
             recipe_response = get_inspiration(meal, request_id)
             recipe_id = save_recipe(chat_id, recipe_response, recipes_collection, state, request_id)
-            enriched = find_checkers_top_product(recipe_response, products_collection, request_id)
+            enriched = find_checkers_top_product(recipe_response, products_collection, embedding_collection, request_id)
             price = 0
             for ingredient in enriched['ingredients']:
                 if ingredient['priceWithoutDecimal']: 
@@ -185,18 +185,14 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
 
         elif state == 'waiting_for_meal':
             send_message(chat_id, f"🔍 Searching for '{meal}'...", request_id=request_id)
-            send_typing_indicator(message_id, request_id)
             update_user_state(chat_id, "processing", users_collection, request_id)
             meal = meal.lower().strip()
             log.info(f"Fetching recipe for {chat_id}: {meal}")
+            send_typing_indicator(message_id, request_id)
             recipe_response = get_recipe(recipes_collection, meal, request_id)
             recipe_response['name'] = meal
             recipe_id = save_recipe(chat_id, recipe_response, recipes_collection, state, request_id)
-            enriched = find_checkers_top_product(recipe_response, products_collection, request_id)
-            price = 0
-            for ingredient in enriched['ingredients']:
-                if ingredient['priceWithoutDecimal']: 
-                    price += ingredient['priceWithoutDecimal']/100
+            enriched = find_checkers_top_product(recipe_response, products_collection, embedding_collection, request_id)
             message = build_shopping_list(enriched, request_id)
             
             send_message(chat_id, message, request_id=request_id)
@@ -232,7 +228,7 @@ def handle_meal_input(chat_id: str, meal: str, state: str, users_collection, pro
         order = {
             "chat_id": chat_id,
             "status": "suggested",
-            "amount": price,
+            "amount": enriched["price"],
             "order_number": str(uuid.uuid4()),
             "saved_at": datetime.utcnow(),
             "recipe": recipe_id,

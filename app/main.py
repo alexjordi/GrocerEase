@@ -3,7 +3,6 @@ from fastapi.responses import PlainTextResponse
 from pymongo import MongoClient
 from pymongo.server_api import ServerApi
 import os
-import logging
 import uuid
 from datetime import datetime
 from .functions.functions import send_message
@@ -44,6 +43,7 @@ db_products = client.get_database("ProductData")
 products_collection = db_products.get_collection("Products")
 recipes_collection = db_users.get_collection("Recipes")
 orders_collection = db_users.get_collection("Orders")
+embedding_collection =db_products.get_collection("cachedEmbeddings")
 
 
 # --- Helper for errors ---
@@ -218,8 +218,8 @@ async def whatsapp_webhook(req: Request, background_tasks: BackgroundTasks):
             handle_meal_input, 
             chat_id, text, state, 
             users_collection, products_collection, 
-            recipes_collection, orders_collection, 
-            message_id, request_id
+            recipes_collection, orders_collection,
+            embedding_collection,message_id, request_id
         )
         log.info(f"Background task started for {chat_id} in state {state}")
         return {"status": "ok"}
@@ -247,7 +247,6 @@ async def whatsapp_webhook(req: Request, background_tasks: BackgroundTasks):
         reset_user_state(chat_id, users_collection, request_id)
 
     return {"ok": True}
-
 
 
 # --- Health check endpoint ---
