@@ -204,9 +204,9 @@ def get_inspiration(recipe_input, request_id: str = "-"):
     return json.loads(response.output_text)
 
 
-def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-") -> list[dict]:
+def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> list[dict]:
     """
-    Use AI to select the best matching grocery product for each ingredient and flag pantry staples.
+    Use AI to select the best matching grocery product for each ingredient.
     
     Args:
         top_results (dict): Maps ingredient names to lists of product options. Each product must 
@@ -217,7 +217,6 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
         list[dict]: Selections with keys:
                    - ingredient (str): Ingredient name
                    - selectedIndex (int | None): Index of selected product, or None if no match
-                   - pantryItem (bool): Whether the ingredient is a pantry staple
     """
     log = make_logger(request_id)
 
@@ -225,7 +224,6 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
         model_config = ConfigDict(extra="forbid")
         ingredient: str
         selectedIndex: int | None
-        pantryItem: bool
 
     class BatchSelection(BaseModel):
         model_config = ConfigDict(extra="forbid")
@@ -235,40 +233,39 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
 
     batch_options = []
     for ingredient, products in top_results.items():
-        options = [{"displayName": p.get("name", ""), "displayCategories": p.get("displayCategories", [])} for p in products]
+        options = [{"name": p["name"], "category": p["category"], "price": p["priceWithoutDecimal"]} for p in products]
         batch_options.append({"ingredient": ingredient, "options": options})
 
     client = OpenAI()
     MODEL_NAME = os.getenv("MODEL_NAME")
 
     instruction = f"""
-    You are a professional grocery shopper helping a chef prepare {dish}. 
-    Your task is to carefully select the best grocery product for each ingredient, and add a true/false flag to each selection to indicate whether the product is in the following pantry list: 
-    [salt, pepper, canola oil, sunflower oil, olive oil, cooking oil, vinegar, flour]
+    You are a professional grocery shopper helping a chef choose ingredients to cook {dish}. 
+    Your task is to carefully select the best product from the store for each ingredient required by the recipe.
 
     Rules:
     1. Only choose items that are a clear semantic match to the ingredient.
     2. Reject options that are unrelated or inappropriate (e.g., wrong cut of meat, wrong flavour, wrong category).
     3. If no option is suitable, return null for selectedIndex.
-    4. Flag ingredients that are a semantic match to an item on the pantry list provided. 
+    4. If there are multiple choices, optimise your selection based on price.
 
     Process:
     - For each ingredient, look at the provided list of options.
-    - Return ONLY the index (0-based) of the selected option, and a boolean value for indicating whether the item is in the pantry list. 
+    - Return ONLY the index (0-based) of the selected option.
     - Do not return the option itself.
     - Follow the exact JSON schema.
 
     Example:
-    Ingredient: Chicken Breast
-    Options: [
-      {{"displayName": "Free Range Chicken Fillet 1kg", "displayCategories": ["Meat"]}},
-      {{"displayName": "Chicken Wings 1kg", "displayCategories": ["Meat"]}}
-    ]
-    Answer: {{"ingredient": "Chicken Breast", "selectedIndex": 0, "pantryItem": false}}
+    {{"ingredient": "Chicken Breast",
+     "options: [
+      {{"name": "Free Range Chicken Fillet 1kg", "category": "Meat"}},
+      {{"displayName": "Chicken Wings 1kg", "displayCategories": "Meat"}}
+    ]}}"
+    Answer: {{"ingredient": "Chicken Breast", "selectedIndex": 0}}
 
     """
     
-    log.info(f"Calling OpenAI for pantry/product selection for dish: {dish}")
+    log.info(f"Calling OpenAI for product selection for dish: {dish}")
     response = client.responses.create(
         model=MODEL_NAME,
         instructions=instruction,
@@ -284,8 +281,7 @@ def choose_best_pantry_check(top_results: dict, dish: str, request_id: str = "-"
     )
 
     batch_response = json.loads(response.output_text)
-    
-    # Return the selections
+    log.info(f"Product selection complete.")
     return batch_response["selections"]
 
 
@@ -293,48 +289,76 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
     log = make_logger(request_id)
     ingredients = recipe_response['ingredients']
-    names = [ing['name'] for ing in ingredients]
-    embedding_texts = [f"Ingredient: {ing['name']} (category: {ing['category']})" for ing in ingredients]
+    embedding_texts = [f"{ing['name']} ({ing['category']})" for ing in ingredients]
     # batch embeddings
     open_ai_client = OpenAI()
-    log.info(f"Generating embeddings for {len(names)} ingredients")
+    log.info(f"Generating embeddings for {len(ingredients)} ingredients")
     embeddings = generate_embeddings_batch(open_ai_client, embedding_texts)
+    projection = {
+        "name": 1, 
+        "priceWithoutDecimal": 1, 
+        "product_url": 1,
+        "embedding_text": 1,
+        "isStockAvailable": 1,
+        "category": 1
+    }
 
     top_results = {}
-    for name, embedding in zip(names, embeddings):
+    for ingredient, vector in zip(ingredients, embeddings):
+        name = ingredient["name"] 
+        category = ingredient["category"]
         pipeline = [
-        {
-            "$vectorSearch": {
-                "queryVector": embedding,
-                "path": "embedding",
-                "numCandidates": 100,
-                "limit": 3,
-                "index": "vector_index"
-            }
-        },
-        {
-            "$project": {"embedding": 0,
-                        "openai_error": 0,
-                        "score": {"$meta": "vectorSearchScore"}
-                        }
-            }
-    ]
+            {
+                "$vectorSearch": {
+                    "index": "vector_index",
+                    "path": "embedding",
+                    "queryVector": vector,
+                    "numCandidates": 100,
+                    "limit": 5,
+                    "filter": {
+                        "category": {"$eq": category},
+                        "isStockAvailable": {"$eq": 1} 
+                    }
+                }
+            },
+            {"$project": projection}
+        ]
 
-        results = list(collection.aggregate(pipeline))
-        top_results[name] = results
+        candidates = list(collection.aggregate(pipeline))
+
+        # If the search doesn't return any good matches in the category, broaden the search
+        if len(candidates) < 3:
+            log.info(f"Limited results for {name} in category '{category}'. Retrying broadly.")
+            fallback_pipeline = [
+                {
+                    "$vectorSearch": {
+                        "index": "vector_index",
+                        "path": "embedding",
+                        "queryVector": vector,
+                        "numCandidates": 100,
+                        "limit": 5,
+                        "filter": {
+                            "isStockAvailable": {"$eq": 1} 
+                        }
+                    }
+                },
+                {"$project": projection}
+            ]
+            candidates = list(collection.aggregate(fallback_pipeline))
+
+        top_results[name] = candidates
 
     # Choose best option per ingredient using AI
-    selections = choose_best_pantry_check(top_results, recipe_response['name'], request_id)
+    selections = choose_best_product(top_results, recipe_response['name'], request_id)
     
     # Create a lookup dictionary for easy access
     selection_lookup = {sel['ingredient']: sel for sel in selections}
     
-    # Update top_results with selected products and add pantry flag
+    # Update top_results with selected products
     for name, result_list in top_results.items():
         sel = selection_lookup.get(name)
         if sel and sel['selectedIndex'] is not None:
             selected_product = result_list[sel['selectedIndex']]
-            selected_product['pantryItem'] = sel['pantryItem']
             top_results[name] = selected_product
         else:
             top_results[name] = None
@@ -357,7 +381,7 @@ def find_checkers_top_product(recipe_response, collection, request_id: str = "-"
             ingredient['product_name'] = None
             ingredient['pantryItem'] = None
         
-    log.info(f"Product matching complete for {len(names)} ingredients")
+    log.info(f"Product matching complete for {len(ingredients)} ingredients")
     return recipe_response
 
 
