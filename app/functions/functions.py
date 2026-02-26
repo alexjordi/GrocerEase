@@ -4,7 +4,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 import json
 from openai import OpenAI
-from .mongo import check_for_cached_recipe, check_cached_embedding
+from .mongo import check_for_cached_recipe, check_for_cached_embedding
 from .logger import make_logger
 
 ### Connections ###
