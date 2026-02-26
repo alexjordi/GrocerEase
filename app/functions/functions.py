@@ -293,7 +293,7 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
     open_ai_client = OpenAI()
     log.info(f"Getting embeddings for ingredients.")
     embeddings = generate_embeddings_batch(open_ai_client, ingredients, embedding_collection, request_id)
-
+    log.info(f"Got embeddings for ingredients.")
     projection = {
         "name": 1, 
         "priceWithoutDecimal": 1, 
@@ -301,12 +301,14 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
         "embedding_text": 1,
         "isStockAvailable": 1,
         "category": 1,
+        "pantryItem": 1,
         "id": 1
     }
 
     top_results = {}
     for ingredient in ingredients:
         name = ingredient["name"] 
+        log.info(f"Querying product database for ingredient: {name}")
         vector = embeddings[name]
         category = ingredient["category"]
         pipeline = [
@@ -319,7 +321,7 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
                     "limit": 5,
                     "filter": {
                         "category": {"$eq": category},
-                        "isStockAvailable": {"$eq": 1} 
+                        "isStockAvailable": {"$eq": True} 
                     }
                 }
             },
@@ -327,6 +329,7 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
         ]
 
         candidates = list(product_collection.aggregate(pipeline))
+        log.info(f"Found {len(candidates)} candidates for ingredient: {name}")
 
         # If the search doesn't return any good matches in the category, broaden the search
         if len(candidates) < 3:
@@ -340,19 +343,19 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
                         "numCandidates": 100,
                         "limit": 5,
                         "filter": {
-                            "isStockAvailable": {"$eq": 1} 
+                            "isStockAvailable": {"$eq": True} 
                         }
                     }
                 },
                 {"$project": projection}
             ]
             candidates = list(product_collection.aggregate(fallback_pipeline))
+            log.info(f"Found {len(candidates)} candidates for ingredient: {name}")
 
         top_results[name] = candidates
 
     # Choose best option per ingredient using AI
     selections = choose_best_product(top_results, recipe_response['name'], request_id)
-    
     # Create a lookup dictionary for easy access
     selection_lookup = {sel['ingredient']: sel for sel in selections}
     
@@ -418,12 +421,13 @@ def shorten_urls(links: list[str], request_id: str = "-"):
         log.info(f"Shortened {len(links)} URLs successfully")
         return shortened_links
     else:
-        log.warning(f"URL shortening failed ({response.status_code}), returning original URLs")
+        log.warning(f"URL shortening failed ({response.text}), returning original URLs")
         return {link: link for link in links}
 
 
 def build_shopping_list(recipe_response, request_id: str = "-"):
-    
+    log = make_logger(request_id)
+    log.info(f"Building shopping list.")
     # Build message string
     title = recipe_response['name']
     ready_in = recipe_response['readyIn']
@@ -431,7 +435,7 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
     price = recipe_response['price']
 
     if price > 0:
-        shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n💰 Price: R{float(price)/100:.2f}"
+        shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n💰Price: R{price:.2f}\n\n🛒 *Ingredients:*\n"
     else:
         shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n"
 
@@ -447,7 +451,7 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
         amount = item['amount']
         unit = item['unit']
         
-        if amount.is_integer():
+        if isinstance(amount, float) and amount.is_integer():
             amount = int(amount)
 
         if item.get('id'):
@@ -485,18 +489,20 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
             shopping_list += f"    - {product_name} {price}\n({product_url})\n\n"
         else:
             shopping_list += f"• {amount} {unit} {name} (not found in store)\n\n"
-
+    log.info(f"Shopping list built")
     return shopping_list
 
 
 # --- OpenAI Embedding Helper ---
 def generate_embeddings_batch(open_ai_client, ingredients, embedding_collection, request_id: str = "-"):
+    log = make_logger(request_id)
     return_dict = {}
     require_embedding = []
     for ingredient in ingredients:
         ingredient_name = ingredient["name"]
         result = check_for_cached_embedding(embedding_collection, ingredient_name, request_id)
         if result:
+            log.info(f"Found cached embedding for ingredient: {ingredient_name}")
             return_dict[ingredient_name] = result
             # If cached, use the cached embedding instead of generating a new one
         else:
@@ -504,6 +510,7 @@ def generate_embeddings_batch(open_ai_client, ingredients, embedding_collection,
     if len(require_embedding) == 0:
         return return_dict
    
+    log.info(f"Generating {len(require_embedding)} new embeddings.")
     response = open_ai_client.embeddings.create(
         model=os.getenv("EMBED_MODEL"), 
         input=require_embedding
@@ -515,4 +522,5 @@ def generate_embeddings_batch(open_ai_client, ingredients, embedding_collection,
             "name": require_embedding[i],
             "embedding": item.embedding
             })
+    log.info(f"New embeddings generated and uploaded to DB.")
     return return_dict

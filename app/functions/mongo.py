@@ -7,6 +7,7 @@ STATE_TIMEOUT = timedelta(minutes=5)
 def get_user_state(chat_id: str, users_collection, request_id: str = "-") -> dict:
     """Get user state from MongoDB"""
     log = make_logger(request_id)
+    log.info(f"Getting state for user {chat_id}")
     user = users_collection.find_one({"chat_id": chat_id})
     
     if user:
@@ -22,6 +23,7 @@ def get_user_state(chat_id: str, users_collection, request_id: str = "-") -> dic
         }
     else:
         # New user - create initial state
+        log.info(f"New user {chat_id}")
         return reset_user_state(chat_id, users_collection, request_id)
 
 
