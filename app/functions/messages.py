@@ -307,8 +307,6 @@ def offer_recipe(chat_id: str, reply_id: str, ctx: dict):
 def get_location(chat_id: str, location_payload, ctx: dict):
     request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
-
-    breakpoint()
     name = location_payload['name']
     latitude = location_payload['latitude']
     lng = location_payload['longitude']
