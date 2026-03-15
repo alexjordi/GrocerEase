@@ -408,7 +408,7 @@ def find_checkers_top_product(recipe_response, ctx: dict):
 def shorten_urls(links: list[str], ctx: dict):
     request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
-    links_payload = [{"originalURL": link} for link in links]
+    links_payload = [{"originalURL": link} for link in links if link]
 
     payload = {
         "allowDuplicates": False,
@@ -426,7 +426,7 @@ def shorten_urls(links: list[str], ctx: dict):
 
     if response.status_code == 200 or response.status_code == 201:
         shortened_links = {item['originalURL']:item['shortURL'] for item in response.json()}
-        log.info(f"Shortened {len(links)} URLs successfully")
+        log.info(f"Shortened {len(shortened_links)} URLs successfully")
         return shortened_links
     else:
         log.warning(f"URL shortening failed ({response.text}), returning original URLs")
