@@ -8,8 +8,9 @@ from .mongo import check_for_cached_recipe, check_for_cached_embedding
 from .logger import make_logger
 
 ### Connections ###
-def send_message(chat_id: str, text: str, buttons: list[dict] = None, request_id: str = "-"):
+def send_message(chat_id: str, text: str, buttons: list[dict] = None, ctx: dict = None):
     """Send message via WhatsApp Cloud API."""
+    request_id = ctx.get("request_id", "-") if ctx else "-"
     log = make_logger(request_id)
     WHATSAPP_TOKEN = os.getenv("WHATSAPP_TOKEN")
     WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID")
@@ -46,8 +47,9 @@ def send_message(chat_id: str, text: str, buttons: list[dict] = None, request_id
         log.error(f"Error sending message to {chat_id}: {e}")
 
 
-def send_order_webhook(chat_id: str, enriched_response: dict, request_id: str = "-"):
+def send_order_webhook(chat_id: str, enriched_response: dict, ctx: dict):
     """Send order webhook to external service"""
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
     webhook_url = os.getenv("ORDER_WEBHOOK_URL")
     
@@ -82,11 +84,12 @@ def send_order_webhook(chat_id: str, enriched_response: dict, request_id: str = 
     return {"ok": True}
 
 
-def get_recipe(recipes_collection, recipe_input, request_id: str = "-"):
+def get_recipe(recipe_input, ctx: dict):
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
 
     # First check if we already have the recipe
-    recipe = check_for_cached_recipe(recipes_collection, recipe_input, request_id)
+    recipe = check_for_cached_recipe(recipe_input, ctx)
     if recipe:
         return recipe
 
@@ -126,7 +129,7 @@ def get_recipe(recipes_collection, recipe_input, request_id: str = "-"):
     """
 
     log.info(f"Calling OpenAI for recipe: {recipe_input}")
-    client = OpenAI()
+    client = ctx["openai"]
     MODEL_NAME = os.getenv("MODEL_NAME")
     response = client.responses.create(
         model=MODEL_NAME,
@@ -142,7 +145,8 @@ def get_recipe(recipes_collection, recipe_input, request_id: str = "-"):
     return json.loads(response.output_text)
 
 
-def get_inspiration(recipe_input, request_id: str = "-"):
+def get_inspiration(recipe_input, ctx: dict):
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
 
     class Ingredient(BaseModel):
@@ -188,7 +192,7 @@ def get_inspiration(recipe_input, request_id: str = "-"):
     """
 
     log.info(f"Calling OpenAI for inspiration with ingredients: {recipe_input}")
-    client = OpenAI()
+    client = ctx["openai"]
     MODEL_NAME = os.getenv("MODEL_NAME")
     response = client.responses.create(
         model=MODEL_NAME,
@@ -204,7 +208,7 @@ def get_inspiration(recipe_input, request_id: str = "-"):
     return json.loads(response.output_text)
 
 
-def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> list[dict]:
+def choose_best_product(top_results: dict, dish: str, ctx: dict) -> list[dict]:
     """
     Use AI to select the best matching grocery product for each ingredient.
     
@@ -218,6 +222,7 @@ def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> 
                    - ingredient (str): Ingredient name
                    - selectedIndex (int | None): Index of selected product, or None if no match
     """
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
 
     class Selection(BaseModel):
@@ -233,10 +238,10 @@ def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> 
 
     batch_options = []
     for ingredient, products in top_results.items():
-        options = [{"name": p["name"], "category": p["category"], "price": p["priceWithoutDecimal"]} for p in products]
-        batch_options.append({"ingredient": ingredient, "options": options})
+        options = [{"name": p["name"], "category": p["category"], "price": p["priceWithoutDecimal"]} for p in products['candidates']]
+        batch_options.append({"ingredient": ingredient, "options": options, "quantity_needed": products['quantity_needed']})
 
-    client = OpenAI()
+    client = ctx["openai"]
     MODEL_NAME = os.getenv("MODEL_NAME")
 
     instruction = f"""
@@ -247,7 +252,7 @@ def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> 
     1. Only choose items that are a clear semantic match to the ingredient.
     2. Reject options that are unrelated or inappropriate (e.g., wrong cut of meat, wrong flavour, wrong category).
     3. If no option is suitable, return null for selectedIndex.
-    4. If there are multiple choices, optimise your selection based on price.
+    4. If there are multiple choices, optimise your selection based on price and quantity needed.
 
     Process:
     - For each ingredient, look at the provided list of options.
@@ -285,14 +290,14 @@ def choose_best_product(top_results: dict, dish: str, request_id: str = "-") -> 
     return batch_response["selections"]
 
 
-def find_checkers_top_product(recipe_response, product_collection, embedding_collection, request_id: str = "-"):
+def find_checkers_top_product(recipe_response, ctx: dict):
     """Query Atlas for each ingredient, return only the top product based on boosted name/category match."""
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
     ingredients = recipe_response['ingredients']
     # batch embeddings
-    open_ai_client = OpenAI()
     log.info(f"Getting embeddings for ingredients.")
-    embeddings = generate_embeddings_batch(open_ai_client, ingredients, embedding_collection, request_id)
+    embeddings = generate_embeddings_batch(ingredients, ctx)
     log.info(f"Got embeddings for ingredients.")
     projection = {
         "name": 1, 
@@ -328,6 +333,7 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
             {"$project": projection}
         ]
 
+        product_collection = ctx["products"]
         candidates = list(product_collection.aggregate(pipeline))
         log.info(f"Found {len(candidates)} candidates for ingredient: {name}")
 
@@ -351,11 +357,12 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
             ]
             candidates = list(product_collection.aggregate(fallback_pipeline))
             log.info(f"Found {len(candidates)} candidates for ingredient: {name}")
-
-        top_results[name] = candidates
+        top_results[name] = {}
+        top_results[name]['candidates'] = candidates
+        top_results[name]['quantity_needed'] = f"{ingredient['amount']} {ingredient['unit']}"
 
     # Choose best option per ingredient using AI
-    selections = choose_best_product(top_results, recipe_response['name'], request_id)
+    selections = choose_best_product(top_results, recipe_response['name'], ctx)
     # Create a lookup dictionary for easy access
     selection_lookup = {sel['ingredient']: sel for sel in selections}
     
@@ -363,7 +370,7 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
     for name, result_list in top_results.items():
         sel = selection_lookup.get(name)
         if sel and sel['selectedIndex'] is not None:
-            selected_product = result_list[sel['selectedIndex']]
+            selected_product = result_list['candidates'][sel['selectedIndex']]
             top_results[name] = selected_product
         else:
             top_results[name] = None
@@ -398,7 +405,8 @@ def find_checkers_top_product(recipe_response, product_collection, embedding_col
     return recipe_response
 
 
-def shorten_urls(links: list[str], request_id: str = "-"):
+def shorten_urls(links: list[str], ctx: dict):
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
     links_payload = [{"originalURL": link} for link in links]
 
@@ -425,7 +433,8 @@ def shorten_urls(links: list[str], request_id: str = "-"):
         return {link: link for link in links}
 
 
-def build_shopping_list(recipe_response, request_id: str = "-"):
+def build_shopping_list(recipe_response, ctx: dict):
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
     log.info(f"Building shopping list.")
     # Build message string
@@ -440,7 +449,7 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
         shopping_list = f"🍽 *{title}*\n⏱ Ready in: {ready_in} minutes\n🍴 Servings: {servings}\n\n🛒 *Ingredients:*\n"
 
     links = [item['product_url'] for item in recipe_response['ingredients']]
-    shortened_links = shorten_urls(links, request_id)
+    shortened_links = shorten_urls(links, ctx)
 
     pantry_items = []
     for item in recipe_response['ingredients']:
@@ -494,13 +503,14 @@ def build_shopping_list(recipe_response, request_id: str = "-"):
 
 
 # --- OpenAI Embedding Helper ---
-def generate_embeddings_batch(open_ai_client, ingredients, embedding_collection, request_id: str = "-"):
+def generate_embeddings_batch(ingredients, ctx: dict):
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
     return_dict = {}
     require_embedding = []
     for ingredient in ingredients:
         ingredient_name = ingredient["name"]
-        result = check_for_cached_embedding(embedding_collection, ingredient_name, request_id)
+        result = check_for_cached_embedding(ingredient_name, ctx)
         if result:
             log.info(f"Found cached embedding for ingredient: {ingredient_name}")
             return_dict[ingredient_name] = result
@@ -511,13 +521,13 @@ def generate_embeddings_batch(open_ai_client, ingredients, embedding_collection,
         return return_dict
    
     log.info(f"Generating {len(require_embedding)} new embeddings.")
-    response = open_ai_client.embeddings.create(
+    response = ctx["openai"].embeddings.create(
         model=os.getenv("EMBED_MODEL"), 
         input=require_embedding
     )
     for i, item in enumerate(response.data):
         return_dict[require_embedding[i]] = item.embedding
-        embedding_collection.insert_one({
+        ctx["embeddings"].insert_one({
             "saved_at": datetime.utcnow(),
             "name": require_embedding[i],
             "embedding": item.embedding

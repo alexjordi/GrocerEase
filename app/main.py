@@ -2,6 +2,7 @@ from fastapi import FastAPI, Request, BackgroundTasks
 from fastapi.responses import PlainTextResponse
 from pymongo import MongoClient
 from pymongo.server_api import ServerApi
+from openai import OpenAI
 import os
 import uuid
 from datetime import datetime
@@ -45,17 +46,28 @@ recipes_collection = db_users.get_collection("Recipes")
 orders_collection = db_users.get_collection("Orders")
 embedding_collection =db_products.get_collection("cachedEmbeddings")
 
+# --- Context dictionary ---
+ctx = {
+    "users": users_collection,
+    "products": products_collection,
+    "recipes": recipes_collection,
+    "orders": orders_collection,
+    "embeddings": embedding_collection,
+    "openai": OpenAI(),
+}
+
 
 # --- Helper for errors ---
-def handle_error(chat_id: str, message: str, request_id: str = "-", exc: Exception = None, reset: bool = True):
+def handle_error(chat_id: str, message: str, ctx: dict, exc: Exception = None, reset: bool = True):
+    request_id = ctx.get("request_id", "-")
     log = make_logger(request_id)
     if exc:
         log.error(f"{message}: {exc}")
     else:
         log.error(message)
-    send_message(chat_id, "Oops! Something went wrong. Please try again later.", request_id=request_id)
+    send_message(chat_id, "Oops! Something went wrong. Please try again later.", ctx=ctx)
     if reset:
-        reset_user_state(chat_id, users_collection, request_id)
+        reset_user_state(chat_id, ctx)
 
 @app.get("/access")
 async def check_whatsapp_access():
@@ -141,6 +153,7 @@ async def whatsapp_webhook(req: Request, background_tasks: BackgroundTasks):
     request_id = new_request_id()
     log = make_logger(request_id)
     log.info("Incoming webhook request")
+    req_ctx = {**ctx, "request_id": request_id}
 
     try:
         update = await req.json()
@@ -182,44 +195,42 @@ async def whatsapp_webhook(req: Request, background_tasks: BackgroundTasks):
         return {"ok": True}
 
     # --- Continue with your state machine logic ---
-    user_info = get_user_state(chat_id, users_collection, request_id)
+    user_info = get_user_state(chat_id, req_ctx)
     state = user_info.get("state", "start")
     log.info(f"User {chat_id} state: {state}")
 
     if text.lower() in ["restart", "🔄 restart"]:
-        return restart(chat_id, users_collection, request_id)
+        return restart(chat_id, req_ctx)
         
     # --- State machine ---
     if state == "start":
-        return start(chat_id, users_collection, request_id)
+        return start(chat_id, req_ctx)
     
     elif state == 'processing':
         last_updated = user_info.get("last_updated")
         if last_updated and datetime.utcnow() - last_updated < timedelta(seconds=30):
             log.info(f"User {chat_id} messaged while still processing")
-            send_message(chat_id, "⏳ Chef is still busy in the kitchen, we're working on it.", request_id=request_id)
+            send_message(chat_id, "⏳ Chef is still busy in the kitchen, we're working on it.", ctx=req_ctx)
             return {"ok": True}
         else:
             log.warning(f"Processing timed out for {chat_id}, restarting")
-            send_message(chat_id, "Sorry, something went wrong, taking you back to the beginning.", request_id=request_id)
-            restart(chat_id, users_collection, request_id)
+            send_message(chat_id, "Sorry, something went wrong, taking you back to the beginning.", ctx=req_ctx)
+            restart(chat_id, req_ctx)
             return {"ok": True}
 
     elif state == "choose_option":
         if msg_type != "interactive":
             log.warning(f"User {chat_id} sent non-interactive message in choose_option state")
-            send_message(chat_id, "Please choose an option by clicking one of the buttons below.", request_id=request_id)
-            start(chat_id, users_collection, request_id)
+            send_message(chat_id, "Please choose an option by clicking one of the buttons below.", ctx=req_ctx)
+            start(chat_id, req_ctx)
             return {"ok": True}
-        return choose_option(chat_id, reply_id, users_collection, request_id)
+        return choose_option(chat_id, reply_id, req_ctx)
 
     elif state == "waiting_for_meal" or state == "waiting_for_inspiration":
         background_tasks.add_task(
             handle_meal_input, 
             chat_id, text, state, 
-            users_collection, products_collection, 
-            recipes_collection, orders_collection,
-            embedding_collection,message_id, request_id
+            req_ctx, message_id
         )
         log.info(f"Background task started for {chat_id} in state {state}")
         return {"status": "ok"}
@@ -227,24 +238,24 @@ async def whatsapp_webhook(req: Request, background_tasks: BackgroundTasks):
     elif state == "offer_recipe":
         if msg_type != "interactive":
             log.warning(f"User {chat_id} sent non-interactive message in offer_recipe state")
-            send_message(chat_id, "Please choose an option by clicking one of the buttons below.", request_id=request_id)
-            start(chat_id, users_collection, request_id)
+            send_message(chat_id, "Please choose an option by clicking one of the buttons below.", ctx=req_ctx)
+            start(chat_id, req_ctx)
             return {"ok": True}
-        return offer_recipe(chat_id, reply_id, users_collection, recipes_collection, orders_collection, request_id)
+        return offer_recipe(chat_id, reply_id, req_ctx)
     
     elif state == "location_requested":
         if msg_type != "location":
             log.warning(f"User {chat_id} sent non-location message in location_requested state")
-            send_message(chat_id, "Please choose an option by clicking one of the buttons below.", request_id=request_id)
-            start(chat_id, users_collection, request_id)
+            send_message(chat_id, "Please choose an option by clicking one of the buttons below.", ctx=req_ctx)
+            start(chat_id, req_ctx)
             return {"ok": True}
         
-        return get_location(chat_id, location_payload, users_collection, orders_collection, request_id)
+        return get_location(chat_id, location_payload, req_ctx)
     
     else:
         log.warning(f"Unknown state '{state}' for user {chat_id}")
-        send_message(chat_id, "I'm not sure how we got here! Let's start over 🔄", request_id=request_id)
-        reset_user_state(chat_id, users_collection, request_id)
+        send_message(chat_id, "I'm not sure how we got here! Let's start over 🔄", ctx=req_ctx)
+        reset_user_state(chat_id, req_ctx)
 
     return {"ok": True}
 
